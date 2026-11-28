@@ -10,6 +10,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,33 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// provisionAsRoot posts the tenant fan-out for field as a super admin of tenant. out: redirect target.
+func provisionAsRoot(t *testing.T, env *servicetest.Env, s *Server, tenant, field string) string {
+	t.Helper()
+	ctx := context.Background()
+	admin, err := env.Services.Auth.CreateUser(tenant, "root@"+tenant+".test", "Root", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Super.Exec(ctx, `UPDATE users SET is_super_admin = true WHERE id = $1`, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := env.Services.Auth.CreateSession(tenant, admin.ID, "magic_link", "go-test", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"field": {field}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetPathValue("slug", tenant)
+	req.AddCookie(&http.Cookie{Name: authmw.CookieName, Value: tok})
+	rec := httptest.NewRecorder()
+	authmw.Middleware(env.Services.Auth, nil)(authmw.RequireSuperAdmin(s.handleAdminTenantSecretsProvision)).ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302", rec.Code)
+	}
+	return rec.Header().Get("Location")
 }
 
 func TestTenantFanOutDeviceBudget(t *testing.T) {
@@ -97,26 +125,7 @@ func TestTenantFanOutDeviceBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	admin, err := env.Services.Auth.CreateUser(tenant, "root@budget.test", "Root", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.Super.Exec(ctx, `UPDATE users SET is_super_admin = true WHERE id = $1`, admin.ID); err != nil {
-		t.Fatal(err)
-	}
-	tok, _, err := env.Services.Auth.CreateSession(tenant, admin.ID, "magic_link", "go-test", "127.0.0.1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(url.Values{"field": {field}}.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetPathValue("slug", tenant)
-	req.AddCookie(&http.Cookie{Name: authmw.CookieName, Value: tok})
-	rec := httptest.NewRecorder()
-	authmw.Middleware(env.Services.Auth, nil)(authmw.RequireSuperAdmin(s.handleAdminTenantSecretsProvision)).ServeHTTP(rec, req)
-	if rec.Code != http.StatusFound {
-		t.Fatalf("status = %d, want 302", rec.Code)
-	}
+	provisionAsRoot(t, env, s, tenant, field)
 
 	if n := fds[0].Calls("secret.set"); n != 0 {
 		t.Errorf("stuck device secret.set calls = %d, want 0", n)
@@ -260,6 +269,95 @@ func TestTenantFanOutOverride(t *testing.T) {
 		}
 		if out.Pushed != 1 || out.Overridden != 0 {
 			t.Errorf("fan-out = %+v, want the device pushed", out)
+		}
+	})
+}
+
+// A device that took a send counts unconfirmed, not pushed, when the field cannot be resolved again
+// after it or keeps changing past the resend limit: it may hold an older value than the store.
+func TestTenantFanOutUnconfirmed(t *testing.T) {
+	env := servicetest.Start(t)
+	broker := mqtttest.StartMosquitto(t)
+	s := startWebBrokerServer(t, env, broker)
+	ctx := context.Background()
+	const field = "wifi.password:site"
+
+	// fanOut seeds tenant with one paired device whose secret.set runs during before it answers ok,
+	// then posts the fan-out. in: tenant, during (gets the call number). out: redirect, calls, audit detail.
+	fanOut := func(t *testing.T, tenant string, during func(call int) error) (string, int, map[string]any) {
+		t.Helper()
+		env.SeedTenant(t, tenant)
+		if err := env.Services.Secrets.SetTenantSecret(ctx, tenant, field, "default"); err != nil {
+			t.Fatal(err)
+		}
+		prefix := "thesada/" + tenant + "/dev"
+		d := seedDevice(t, env, tenant, tenant+"-dev", prefix)
+		if _, err := env.Super.Exec(ctx, `UPDATE devices SET paired_at = now() WHERE id = $1`, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		fd := mqtttest.NewFakeDevice(t, broker, prefix)
+		var calls atomic.Int32
+		fd.Handle("secret.set", func(string, []byte) []mqtttest.Response {
+			if err := during(int(calls.Add(1))); err != nil {
+				t.Errorf("write during the push: %v", err)
+			}
+			return mqtttest.OK("stored")
+		})
+		loc := provisionAsRoot(t, env, s, tenant, field)
+		return loc, int(calls.Load()), lastAudit(t, env, "tenant_secret.provision").detail
+	}
+	page := func(tenant string) string { return "/admin/tenants/" + tenant + "/secrets" }
+
+	t.Run("a_field_that_settles_counts_pushed", func(t *testing.T) {
+		const tenant = "fanout-unc-ok"
+		loc, calls, detail := fanOut(t, tenant, func(int) error { return nil })
+		if calls != 1 {
+			t.Errorf("secret.set calls = %d, want 1", calls)
+		}
+		if detail["pushed"] != float64(1) || detail["unconfirmed"] != float64(0) {
+			t.Errorf("audit detail = %v, want pushed 1, unconfirmed 0", detail)
+		}
+		if want := flashTenantPushed.on(page(tenant)); loc != want {
+			t.Errorf("redirect = %q, want %q", loc, want)
+		}
+	})
+
+	t.Run("a_field_that_keeps_changing_counts_unconfirmed", func(t *testing.T) {
+		const tenant = "fanout-unc-busy"
+		loc, calls, detail := fanOut(t, tenant, func(call int) error {
+			return env.Services.Secrets.SetTenantSecret(ctx, tenant, field, fmt.Sprintf("v%d", call))
+		})
+		// The first send and the two resends PushUnlessOverridden allows.
+		if calls != 3 {
+			t.Errorf("secret.set calls = %d, want 3", calls)
+		}
+		if detail["pushed"] != float64(0) || detail["unconfirmed"] != float64(1) {
+			t.Errorf("audit detail = %v, want pushed 0, unconfirmed 1", detail)
+		}
+		if want := flashTenantPushedMix.on(page(tenant)); loc != want {
+			t.Errorf("redirect = %q, want %q", loc, want)
+		}
+	})
+
+	t.Run("a_failed_recheck_counts_unconfirmed", func(t *testing.T) {
+		const tenant = "fanout-unc-broken"
+		loc, calls, detail := fanOut(t, tenant, func(int) error {
+			tag, err := env.Super.Exec(ctx, `UPDATE device_config_secrets SET ciphertext = $1
+				WHERE tenant_id = $2 AND device_pk IS NULL AND field = $3`,
+				bytes.Repeat([]byte{0xa5}, 64), tenant, field)
+			if err == nil && tag.RowsAffected() != 1 {
+				err = fmt.Errorf("corrupted %d rows, want 1", tag.RowsAffected())
+			}
+			return err
+		})
+		if calls != 1 {
+			t.Errorf("secret.set calls = %d, want 1", calls)
+		}
+		if detail["pushed"] != float64(0) || detail["unconfirmed"] != float64(1) {
+			t.Errorf("audit detail = %v, want pushed 0, unconfirmed 1", detail)
+		}
+		if want := flashTenantPushedMix.on(page(tenant)); loc != want {
+			t.Errorf("redirect = %q, want %q", loc, want)
 		}
 	})
 }

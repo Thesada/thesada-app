@@ -304,7 +304,8 @@ func (s *Server) handleAdminTenantSecretsProvision(w http.ResponseWriter, r *htt
 	slog.Info("tenant_secret.state_change", "action", "provision",
 		"tenant", tenant.ID, "field", field, "targets", len(targets),
 		"pushed", out.Pushed, "unreachable", out.Unreachable,
-		"rejected", out.Rejected, "skipped", out.Skipped, "overridden", out.Overridden, "actor", actor)
+		"rejected", out.Rejected, "skipped", out.Skipped, "overridden", out.Overridden,
+		"unconfirmed", out.Unconfirmed, "actor", actor)
 	// Its own budget, not the sweep's leftovers: a truncated sweep is exactly
 	// when the audit row matters, and fanCtx is spent by then.
 	auditCtx, acancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
@@ -314,12 +315,12 @@ func (s *Server) handleAdminTenantSecretsProvision(w http.ResponseWriter, r *htt
 		Detail: map[string]any{
 			"field": field, "targets": len(targets), "pushed": out.Pushed,
 			"unreachable": out.Unreachable, "rejected": out.Rejected, "skipped": out.Skipped,
-			"overridden": out.Overridden,
+			"overridden": out.Overridden, "unconfirmed": out.Unconfirmed,
 		},
 	})
 
 	done := flashTenantPushed
-	if out.Unreachable > 0 || out.Rejected > 0 || out.Skipped > 0 {
+	if out.Unreachable > 0 || out.Rejected > 0 || out.Skipped > 0 || out.Unconfirmed > 0 {
 		done = flashTenantPushedMix
 	}
 	http.Redirect(w, r, done.on(dest), http.StatusFound)
@@ -331,7 +332,7 @@ func (s *Server) handleAdminTenantSecretsProvision(w http.ResponseWriter, r *htt
 var fanOutPerDeviceBudget = 15 * time.Second
 
 // fanOutResult counts what a sweep did. Every target lands in exactly one
-// bucket, and the five sum to len(targets), so a silently dropped device is
+// bucket, and the six sum to len(targets), so a silently dropped device is
 // impossible to hide.
 type fanOutResult struct {
 	Pushed      int
@@ -339,6 +340,7 @@ type fanOutResult struct {
 	Rejected    int // device answered and refused the write
 	Skipped     int // never attempted (lookup failed, or budget exhausted)
 	Overridden  int // gained its own override after the target list was read
+	Unconfirmed int // took a send, but the recheck failed or the field kept changing
 }
 
 // fanOutTenantSecret pushes one value to each target device over MQTT. A
@@ -397,7 +399,7 @@ func (s *Server) fanOutOne(ctx context.Context, tenantID, field, value string, p
 		return
 	}
 	if err != nil {
-		slog.Error("tenant_secret.fanout_recheck_failed", "tenant", tenantID, "device", device.DeviceID, "err", err)
+		slog.Error("tenant_secret.fanout_recheck_failed", "tenant", tenantID, "device", device.DeviceID, "field", field, "err", err)
 	}
 	if !ok {
 		// msg is a fixed, value-free string built by pushSecret.
@@ -408,6 +410,11 @@ func (s *Server) fanOutOne(ctx context.Context, tenantID, field, value string, p
 		} else {
 			out.Unreachable++
 		}
+		return
+	}
+	// The device may hold an older value than the store, so it is neither pushed nor overridden.
+	if err != nil {
+		out.Unconfirmed++
 		return
 	}
 	if sent == service.DefaultOverridden {

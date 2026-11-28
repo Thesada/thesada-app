@@ -52,7 +52,7 @@ var (
 	flashTenantCleared        = adminFlashOK("default_cleared", "Default cleared. Devices keep the old value until the next provision.")
 	flashTenantPushed         = adminFlashOK("pushed", "Push finished.")
 	flashTenantDeleted        = adminFlashOK("tenant_deleted", "Tenant deleted.")
-	flashTenantPushedMix      = adminFlashOK("pushed_partial", "Push finished with devices unreachable, rejected, or skipped. Counts are in the log.")
+	flashTenantPushedMix      = adminFlashOK("pushed_partial", "Push finished with devices unreachable, rejected, skipped, or not confirmed on the current value. Counts are in the log.")
 	flashWaitlistConverted    = adminFlashOK("waitlist_converted", "Converted to an account.")
 	flashWaitlistDeleted      = adminFlashOK("waitlist_deleted", "Waitlist entry deleted.")
 	flashUserResetSent        = adminFlashOK("reset_sent", "Password reset mail sent.")
