@@ -304,7 +304,8 @@ func (s *Server) handleAdminTenantSecretsProvision(w http.ResponseWriter, r *htt
 	slog.Info("tenant_secret.state_change", "action", "provision",
 		"tenant", tenant.ID, "field", field, "targets", len(targets),
 		"pushed", out.Pushed, "unreachable", out.Unreachable,
-		"rejected", out.Rejected, "skipped", out.Skipped, "overridden", out.Overridden, "actor", actor)
+		"rejected", out.Rejected, "skipped", out.Skipped, "overridden", out.Overridden,
+		"unconfirmed", out.Unconfirmed, "actor", actor)
 	// Its own budget, not the sweep's leftovers: a truncated sweep is exactly
 	// when the audit row matters, and fanCtx is spent by then.
 	auditCtx, acancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
@@ -314,12 +315,12 @@ func (s *Server) handleAdminTenantSecretsProvision(w http.ResponseWriter, r *htt
 		Detail: map[string]any{
 			"field": field, "targets": len(targets), "pushed": out.Pushed,
 			"unreachable": out.Unreachable, "rejected": out.Rejected, "skipped": out.Skipped,
-			"overridden": out.Overridden,
+			"overridden": out.Overridden, "unconfirmed": out.Unconfirmed,
 		},
 	})
 
 	done := flashTenantPushed
-	if out.Unreachable > 0 || out.Rejected > 0 || out.Skipped > 0 {
+	if out.Unreachable > 0 || out.Rejected > 0 || out.Skipped > 0 || out.Unconfirmed > 0 {
 		done = flashTenantPushedMix
 	}
 	http.Redirect(w, r, done.on(dest), http.StatusFound)
@@ -331,7 +332,7 @@ func (s *Server) handleAdminTenantSecretsProvision(w http.ResponseWriter, r *htt
 var fanOutPerDeviceBudget = 15 * time.Second
 
 // fanOutResult counts what a sweep did. Every target lands in exactly one
-// bucket, and the five sum to len(targets), so a silently dropped device is
+// bucket, and the six sum to len(targets), so a silently dropped device is
 // impossible to hide.
 type fanOutResult struct {
 	Pushed      int
@@ -339,6 +340,7 @@ type fanOutResult struct {
 	Rejected    int // device answered and refused the write
 	Skipped     int // never attempted (lookup failed, or budget exhausted)
 	Overridden  int // gained its own override after the target list was read
+	Unconfirmed int // took a send, but the recheck failed or the field kept changing
 }
 
 // fanOutTenantSecret pushes one value to each target device over MQTT. A
@@ -381,11 +383,12 @@ func (s *Server) fanOutOne(ctx context.Context, tenantID, field, value string, p
 	}
 	var msg string
 	var ok bool
-	// An override set after ProvisionTargets is seen here, under the lock its write takes.
-	ran, err := s.services.Secrets.PushUnlessOverridden(ctx, tenantID, pk, field, func() {
-		msg, ok = s.pushSecret(ctx, s.deviceTopicPrefix(device), field, value)
+	// An override set after ProvisionTargets is skipped, one set during the push is sent after it.
+	sent, err := s.services.Secrets.PushUnlessOverridden(ctx, tenantID, pk, field, value, func(v string) bool {
+		msg, ok = s.pushSecret(ctx, s.deviceTopicPrefix(device), field, v)
+		return ok
 	})
-	if !ran {
+	if sent == service.DefaultSkipped {
 		if err != nil {
 			slog.Error("tenant_secret.fanout_lookup_failed", "tenant", tenantID, "device", pk, "err", err)
 			out.Skipped++
@@ -396,7 +399,7 @@ func (s *Server) fanOutOne(ctx context.Context, tenantID, field, value string, p
 		return
 	}
 	if err != nil {
-		slog.Error("tenant_secret.fanout_commit_failed", "tenant", tenantID, "device", device.DeviceID, "err", err)
+		slog.Error("tenant_secret.fanout_recheck_failed", "tenant", tenantID, "device", device.DeviceID, "field", field, "err", err)
 	}
 	if !ok {
 		// msg is a fixed, value-free string built by pushSecret.
@@ -407,6 +410,16 @@ func (s *Server) fanOutOne(ctx context.Context, tenantID, field, value string, p
 		} else {
 			out.Unreachable++
 		}
+		return
+	}
+	// The device may hold an older value than the store, so it is neither pushed nor overridden.
+	if err != nil {
+		out.Unconfirmed++
+		return
+	}
+	if sent == service.DefaultOverridden {
+		slog.Info("tenant_secret.fanout_override_resent", "tenant", tenantID, "device", device.DeviceID, "field", field)
+		out.Overridden++
 		return
 	}
 	out.Pushed++
@@ -421,7 +434,7 @@ func (s *Server) tenantSecretTarget(w http.ResponseWriter, r *http.Request) (*se
 	slug := r.PathValue("slug")
 	tenant, err := s.services.Tenants.Get(slug)
 	// Get signals a missing tenant with ErrNotFound, never (nil, nil): a typo'd
-	// slug is a 404, and only a real backend failure is a 500 (AGENTS.md: a
+	// slug is a 404, and only a real backend failure is a 500 (a
 	// backend error must not masquerade as 404, nor a 404 as an error).
 	if errors.Is(err, service.ErrNotFound) {
 		http.NotFound(w, r)
