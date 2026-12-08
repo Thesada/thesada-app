@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: >-
+  Short and direct. CalVer versions, a DCO Signed-off-by on every commit and
+  upstream development mirrored to GitHub are deliberate. Do not flag them.
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches: []
+  path_instructions:
+    - path: "docs/**"
+      instructions: >-
+        Check language and technical accuracy only, no style nits. House style:
+        no em dashes and no semicolons in prose, tables over prose.
+    - path: "**/*.md"
+      instructions: >-
+        Check language and technical accuracy only, no style nits. House style:
+        no em dashes and no semicolons in prose, tables over prose.
+    - path: "migrations/**"
+      instructions: >-
+        Be strict. Check data safety, idempotency and row level security (every
+        tenant table keeps its RLS policy and FORCE RLS). There is no down SQL,
+        so the previous release must still run against the new schema. Flag
+        locks or rewrites that block a large table.
+    - path: "**/*_test.go"
+      instructions: >-
+        Flag only tests that do not test what their name or comment claims.
+    - path: "pkg/**"
+      instructions: >-
+        Correctness, security, tenant isolation and concurrency first. Reads go
+        through db.WithTenant or db.WithAdminAudit, see CONTRIBUTING.md.

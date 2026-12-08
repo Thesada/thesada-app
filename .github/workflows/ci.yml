@@ -62,9 +62,11 @@ jobs:
         env:
           THESADA_REQUIRE_NODE: "1"
           THESADA_REQUIRE_TAGS: "1"
-        run: make node-cli && make test
+          THESADA_REQUIRE_LUA: "1"
+        run: make node-cli lua-cli && make test
 
-  # 80%+ floor on csrf, oauth, pki, authmw + the file pkg/service/auth.go,
+  # 80%+ floor on csrf, oauth, pki, authmw + the files pkg/service/auth.go,
+  # auth_passkey.go and auth_totp.go,
   # off the profile of a full -tags integration run (make coverage runs
   # test-integration first). Kept apart from integration: both job names are
   # required checks in the GitHub rulesets.

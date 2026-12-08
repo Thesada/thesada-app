@@ -19,6 +19,7 @@ import (
 // address sends nothing until its link is used. The account address and a
 // telegram channel send from the start.
 func TestDispatch_UnconfirmedEmailChannelGetsNoMail(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	al := env.Services.Alerts

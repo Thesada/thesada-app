@@ -32,8 +32,9 @@ type AlertSubscription struct {
 
 // AlertService handles device_alerts ingest and alert_subscriptions CRUD.
 type AlertService struct {
-	cfg   *config.Config
-	pools db.Pools
+	cfg          *config.Config
+	pools        db.Pools
+	trendMetrics trendMetricCache
 }
 
 // ErrDuplicateAlert: the device already stored the same JSON payload inside
@@ -53,6 +54,19 @@ const alertDedupWindow = 10 * time.Minute
 // in: ctx, tenantID, device_pk, severity, code, message, raw JSON.
 // out: alert id, or existing id + ErrDuplicateAlert, or error.
 func (s *AlertService) InsertAlert(ctx context.Context, tenantID string, devicePk uuid.UUID, severity, code, message string, rawJSON []byte) (int64, error) {
+	var id int64
+	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
+		var err error
+		id, err = s.insertAlertTx(ctx, tx, tenantID, devicePk, severity, code, message, rawJSON)
+		return err
+	})
+	return id, err
+}
+
+// insertAlertTx is InsertAlert inside the caller's tenant transaction.
+// in: ctx, tx, tenantID, device_pk, severity, code, message, raw JSON.
+// out: alert id, or existing id + ErrDuplicateAlert, or error.
+func (s *AlertService) insertAlertTx(ctx context.Context, tx pgx.Tx, tenantID string, devicePk uuid.UUID, severity, code, message string, rawJSON []byte) (int64, error) {
 	const dupQuery = `
 		SELECT id FROM device_alerts
 		WHERE device_pk = $1 AND raw = $2::jsonb
@@ -64,22 +78,20 @@ func (s *AlertService) InsertAlert(ctx context.Context, tenantID string, deviceP
 		RETURNING id`
 
 	var id int64
-	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
-		switch err := tx.QueryRow(ctx, dupQuery, devicePk, rawJSON, alertDedupWindow.String()).Scan(&id); {
-		case err == nil:
-			return ErrDuplicateAlert
-		case !errors.Is(err, pgx.ErrNoRows):
-			return err
-		}
-		max := 0
-		if s.cfg != nil {
-			max = s.cfg.QuotaEventsPerDay
-		}
-		if err := quotaAllowEvent(ctx, tx, tenantID, max); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, query, devicePk, severity, code, message, rawJSON).Scan(&id)
-	})
+	switch err := tx.QueryRow(ctx, dupQuery, devicePk, rawJSON, alertDedupWindow.String()).Scan(&id); {
+	case err == nil:
+		return id, ErrDuplicateAlert
+	case !errors.Is(err, pgx.ErrNoRows):
+		return 0, err
+	}
+	max := 0
+	if s.cfg != nil {
+		max = s.cfg.QuotaEventsPerDay
+	}
+	if err := quotaAllowEvent(ctx, tx, tenantID, max); err != nil {
+		return 0, err
+	}
+	err := tx.QueryRow(ctx, query, devicePk, severity, code, message, rawJSON).Scan(&id)
 	return id, err
 }
 
@@ -161,7 +173,7 @@ func (s *AlertService) RecentByTenant(ctx context.Context, tenantID string, limi
 func (s *AlertService) ListSubscriptions(ctx context.Context, tenantID string, userID uuid.UUID) ([]AlertSubscription, error) {
 	const query = `
 		SELECT s.id, s.user_id, s.device_pk, s.channel, s.destination, s.channel_id,
-		       coalesce(` + channelTargetSQL + `, ''), coalesce(c.enabled, false),
+		       coalesce(` + ChannelTargetSQL + `, ''), coalesce(c.enabled, false),
 		       coalesce(` + channelConfirmedSQL + `, false), s.min_severity, s.created_at
 		FROM alert_subscriptions s
 		LEFT JOIN notification_channels c ON c.id = s.channel_id

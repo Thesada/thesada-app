@@ -61,6 +61,7 @@ func wantOneDefault(t *testing.T, env *servicetest.Env, tenant string, want uuid
 }
 
 func TestDefaultSubscriptionOnPairing(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	certs := env.Services.Certificates
 	dev := env.Services.Devices
@@ -218,6 +219,7 @@ func TestDefaultSubscriptionOnPairing(t *testing.T) {
 }
 
 func TestAlertCoverage(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	al := env.Services.Alerts
 	ctx := context.Background()
@@ -234,6 +236,14 @@ func TestAlertCoverage(t *testing.T) {
 			t.Fatal(err)
 		}
 		return p, n
+	}
+	adminSubs := func() int {
+		t.Helper()
+		usage, err := env.Services.Tenants.UsageAny(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return usage[tn].Subscribers
 	}
 	if p, n := cover(tn); p || n != 0 {
 		t.Fatalf("empty tenant = %v, %d", p, n)
@@ -257,8 +267,8 @@ func TestAlertCoverage(t *testing.T) {
 	if _, n := cover(tn); n != 0 {
 		t.Fatalf("subscription on an unpaired device counted, %d subscribers", n)
 	}
-	if n, _ := env.Services.Tenants.CountSubscribersAny(tn); n != 0 {
-		t.Fatalf("CountSubscribersAny counts an unpaired-device rule, %d", n)
+	if n := adminSubs(); n != 0 {
+		t.Fatalf("UsageAny counts an unpaired-device rule, %d", n)
 	}
 	if err := al.CreateChannelSubscription(ctx, tn, u.ID, nil, ch, "warn"); err != nil {
 		t.Fatal(err)
@@ -266,8 +276,8 @@ func TestAlertCoverage(t *testing.T) {
 	if p, n := cover(tn); !p || n != 1 {
 		t.Fatalf("subscribed = %v, %d, want true, 1", p, n)
 	}
-	if n, err := env.Services.Tenants.CountSubscribersAny(tn); err != nil || n != 1 {
-		t.Fatalf("CountSubscribersAny = %d, %v, want 1", n, err)
+	if n := adminSubs(); n != 1 {
+		t.Fatalf("UsageAny subscribers = %d, want 1", n)
 	}
 	// A switched-off channel reaches nobody.
 	if err := al.SetChannelEnabled(ctx, tn, u.ID, ch, false); err != nil {
@@ -276,8 +286,8 @@ func TestAlertCoverage(t *testing.T) {
 	if _, n := cover(tn); n != 0 {
 		t.Fatalf("disabled channel counted, %d subscribers", n)
 	}
-	if n, _ := env.Services.Tenants.CountSubscribersAny(tn); n != 0 {
-		t.Fatalf("CountSubscribersAny with disabled channel = %d", n)
+	if n := adminSubs(); n != 0 {
+		t.Fatalf("UsageAny subscribers with disabled channel = %d", n)
 	}
 	if p, n := cover(other); p || n != 0 {
 		t.Fatalf("other tenant = %v, %d", p, n)

@@ -18,6 +18,7 @@ import (
 )
 
 func TestCLIRequest_DeadlineSpentInLockQueueSendsNothing(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)

@@ -80,6 +80,7 @@ func loadProvider(t *testing.T, idpURL string, pid uuid.UUID) *oauth.Provider {
 }
 
 func TestOAuthState_StartPersistsAndLookupConsumes(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	idp := discoveryIDP(t)
 	ctx := context.Background()
@@ -129,6 +130,7 @@ func TestOAuthState_StartPersistsAndLookupConsumes(t *testing.T) {
 }
 
 func TestOAuthState_StartRejectsUnsafeReturnTo(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	idp := discoveryIDP(t)
 	ctx := context.Background()
@@ -152,6 +154,7 @@ func TestOAuthState_StartRejectsUnsafeReturnTo(t *testing.T) {
 }
 
 func TestOAuthState_LookupUnknownAndExpired(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	pid := seedProvider(t, env, "oauth-state-c", "https://idp.invalid/")

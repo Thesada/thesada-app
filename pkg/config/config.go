@@ -24,6 +24,10 @@ type Config struct {
 	// deployment still works.
 	DatabaseURLAdmin string
 
+	// DatabaseURLMigrate is the schema owner `migrate` runs as. Defaults to
+	// DatabaseURL so a single-role deployment still works.
+	DatabaseURLMigrate string
+
 	MQTTBrokerURL string // e.g. tls://mqtt.thesada.app:8883
 	MQTTUsername  string
 	// Shared credential a device falls back to when it has no client cert.
@@ -136,6 +140,7 @@ func Load() (*Config, error) {
 		HTTPAddr:                envOr("THESADA_HTTP_ADDR", ":8080"),
 		DatabaseURL:             os.Getenv("THESADA_DATABASE_URL"),
 		DatabaseURLAdmin:        envOr("THESADA_DATABASE_URL_ADMIN", os.Getenv("THESADA_DATABASE_URL")),
+		DatabaseURLMigrate:      envOr("THESADA_DATABASE_URL_MIGRATE", os.Getenv("THESADA_DATABASE_URL")),
 		MQTTBrokerURL:           os.Getenv("THESADA_MQTT_URL"),
 		MQTTUsername:            os.Getenv("THESADA_MQTT_USER"),
 		MQTTDeviceFallbackUser:  envOr("THESADA_MQTT_DEVICE_FALLBACK_USER", "mqtt"),
@@ -378,7 +383,8 @@ func (c *Config) DeviceBrokerHost() string {
 }
 
 // webAuthnParties resolves the passkey RP ID and allowed origins. Unset values
-// come from the base URL, so one public host needs no extra config.
+// come from the base URL, so one public host needs no extra config. Every
+// origin's host must equal the RP ID or end in "." plus the RP ID.
 // in: base URL, RP ID override, comma-separated origins override. out: RP ID, origins, error.
 func webAuthnParties(baseURL, rpID, origins string) (string, []string, error) {
 	u, err := url.Parse(baseURL)
@@ -405,6 +411,18 @@ func webAuthnParties(baseURL, rpID, origins string) (string, []string, error) {
 	}
 	if len(list) == 0 {
 		list = []string{u.Scheme + "://" + u.Host}
+	}
+	// A browser refuses every ceremony for an RP ID that is not the origin's
+	// host or a parent domain of it, so such a config stops the boot here.
+	rpID = strings.ToLower(rpID)
+	if strings.ContainsAny(rpID, "/:") {
+		return "", nil, fmt.Errorf("THESADA_WEBAUTHN_RP_ID: %q must be a bare host name, no scheme or port", rpID)
+	}
+	for _, o := range list {
+		ou, _ := url.Parse(o)
+		if h := strings.ToLower(ou.Hostname()); h != rpID && !strings.HasSuffix(h, "."+rpID) {
+			return "", nil, fmt.Errorf("THESADA_WEBAUTHN_RP_ID: %q is not the host of origin %q or a parent domain of it", rpID, o)
+		}
 	}
 	return rpID, list, nil
 }

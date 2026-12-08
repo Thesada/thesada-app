@@ -54,6 +54,7 @@ func lastAudit(t *testing.T, env *servicetest.Env, action string) trailRow {
 }
 
 func TestAdminAuditTrail(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

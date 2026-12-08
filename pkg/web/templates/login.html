@@ -1,4 +1,5 @@
 {{define "title"}}Login - thesada{{end}}
+{{define "head"}}<meta name="robots" content="noindex">{{end}}
 {{define "content"}}
 <div class="max-w-sm mx-auto bg-white p-6 rounded-xl shadow-sm border border-slate-200">
   {{if .Sent}}
@@ -11,6 +12,7 @@
   {{else}}
   <h1 class="text-xl font-semibold mb-1">Sign in</h1>
   <p class="text-sm text-slate-500 mb-4">Email + password or magic link.</p>
+  <p class="text-xs text-slate-500 mb-4">This is the thesada dashboard. About the product: <a href="https://thesada.io" class="underline">thesada.io</a>.</p>
   {{if .Error}}
   <div class="mb-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{{.Error}}</div>
   {{end}}

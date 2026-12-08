@@ -110,6 +110,11 @@ func TestParse_Refuses(t *testing.T) {
 		"two roots":        `{"blocks":{"blocks":[{"type":"` + RootBlock + `"},{"type":"` + RootBlock + `"}]}}`,
 		"foreign in chain": `{"blocks":{"blocks":[{"type":"` + RootBlock + `","inputs":{"RULES":{"block":{"type":"controls_if"}}}}]}}`,
 		"foreign loose":    `{"blocks":{"blocks":[{"type":"` + RuleBlock + `","next":{"block":{"type":"text"}}}]}}`,
+		"foreign under a rule": `{"blocks":{"blocks":[{"type":"` + RootBlock + `","inputs":{"RULES":{"block":{"type":"` + RuleBlock +
+			`","fields":` + fieldsJSON(t, ok) + `,"inputs":{"X":{"block":{"type":"lua_raw"}}}}}}}]}}`,
+		"foreign under a loose rule": `{"blocks":{"blocks":[{"type":"` + RuleBlock + `","inputs":{"X":{"block":{"type":"text"}}}}]}}`,
+		"second root input":          `{"blocks":{"blocks":[{"type":"` + RootBlock + `","inputs":{"OTHER":{"block":{"type":"` + RuleBlock + `"}}}}]}}`,
+		"block after the root":       `{"blocks":{"blocks":[{"type":"` + RootBlock + `","next":{"block":{"type":"text"}}}]}}`,
 	}
 	for name, w := range cases {
 		if _, err := Parse(w); !errors.Is(err, ErrInvalid) {
@@ -123,6 +128,16 @@ func TestParse_Refuses(t *testing.T) {
 	if _, err := Parse(ws(t, too...)); !errors.Is(err, ErrInvalid) {
 		t.Errorf("%d rules: err = %v, want ErrInvalid", MaxRules+1, err)
 	}
+}
+
+// fieldsJSON encodes one rule's fields. in: t, fields. out: JSON object.
+func fieldsJSON(t *testing.T, f map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestParse_LooseRulesIgnoredAndBatterySensorDropped(t *testing.T) {
@@ -142,13 +157,28 @@ func TestLuaString_EscapesEverythingThatCouldEndTheLiteral(t *testing.T) {
 	}
 }
 
+// luaOrSkip finds lua. Skips when it is missing, fails instead when
+// THESADA_REQUIRE_LUA is set (CI).
+func luaOrSkip(t *testing.T) string {
+	t.Helper()
+	// THESADA_LUA (set by make) names the pinned build, else PATH.
+	lua, err := exec.LookPath(os.Getenv("THESADA_LUA"))
+	if os.Getenv("THESADA_LUA") == "" || err != nil {
+		lua, err = exec.LookPath("lua")
+	}
+	if err != nil {
+		if os.Getenv("THESADA_REQUIRE_LUA") != "" {
+			t.Fatal("lua not on PATH and THESADA_REQUIRE_LUA is set")
+		}
+		t.Skip("lua not on PATH, skipping the generated-script run (make lua-cli builds the firmware's Lua)")
+	}
+	return lua
+}
+
 // TestGenerate_RunsUnderLua loads the generated script with mocked firmware
 // bindings and checks sustain, cooldown, stale probes and the code per alert.
 func TestGenerate_RunsUnderLua(t *testing.T) {
-	lua, err := exec.LookPath("lua")
-	if err != nil {
-		t.Skip("lua not on PATH, skipping the generated-script run (install lua 5.4+ to run it)")
-	}
+	lua := luaOrSkip(t)
 	harness, err := os.ReadFile(filepath.Join("testdata", "harness.lua"))
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +235,16 @@ fire("battery", { present = true, percent = 15, voltage_v = 3.5 })
 expect(#broadcasts == 3 and broadcasts[3].msg == "Battery 15% - Battery low", "battery")
 fire("battery", { present = false })
 expect(#broadcasts == 3, "absent battery alerted")`},
+		"missing fields never abort the handler": {rules, `
+local mixed = { sensors = { { address = "28X" }, { name = "Outdoor", address = "28A", temp_c = 1, temp = 1 } } }
+for i = 1, 5 do fire("temperature", mixed) end
+expect(#broadcasts == 1 and broadcasts[1].code == "freeze", "a probe without a reading stopped the freeze rule")
+for i = 1, 3 do fire("temperature", { sensors = { { address = "28N", temp_c = 90, temp = 90 }, { temp_c = 90 } } }) end
+expect(#broadcasts == 3, "overheat on both nameless probes, got " .. #broadcasts)
+expect(broadcasts[2].msg == "28N: 90C - Overheat", "msg " .. broadcasts[2].msg)
+expect(broadcasts[3].msg == "#2: 90C - Overheat", "msg " .. broadcasts[3].msg)
+for i = 1, 5 do fire("current", { channels = { { name = "spare" }, { current_a = 0.1 }, { name = "pump", current_a = 0.1 } } }) end
+expect(#broadcasts == 4 and broadcasts[4].code == "pump", "a channel without a name or reading stopped the pump rule")`},
 		"no Telegram falls back to one MQTT alert": {rules, `
 Telegram = nil
 for i = 1, 3 do fire("temperature", { sensors = { { name = "Boiler", address = "28B", temp_c = 90, temp = 90 } } }) end

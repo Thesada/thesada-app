@@ -31,6 +31,7 @@ import (
 //	ErrExpired on backdated tokens, ErrNotFound on garbage, and that a token
 //	of one purpose is invalid for the other flow.
 func TestAuthMagicLink(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	ctx := context.Background()

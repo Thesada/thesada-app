@@ -111,16 +111,27 @@ func awaitPagedCLIResponse(ctx context.Context, ch <-chan []byte) (*CLIResponse,
 	}
 }
 
-// cliEnvelope wraps a CLI command payload so the firmware (v1.4.5+) can
-// echo req_id back on cli_response for correlation. Older firmware ignores
-// unknown fields and runs the command with the envelope JSON as a literal
-// arg - so on a mixed-version fleet, the per-device mutex remains the
-// load-bearing defence. The firmware unwraps `args` and runs the command
-// with that as the raw payload (binary protocols see the same path\n
-// content / type\nPEM bytes inside the args string).
+// cliEnvelope wraps a CLI command payload so the firmware (v1.4.5+, the
+// supported floor service.MinFirmwareVersion) can echo req_id back on
+// cli_response for correlation. The firmware unwraps `args` and runs the
+// command with that as the raw payload (binary protocols see the same path\n
+// content / type\nPEM bytes inside the args string). Firmware below the
+// floor runs the envelope JSON as a literal arg, so cert.set and secret.set
+// through CLIRequestFields work only from 1.4.5 on.
 type cliEnvelope struct {
 	ReqID string `json:"req_id"`
 	Args  string `json:"args"`
+}
+
+// cliInputBuffer is the device's command input buffer (buffer_in) in bytes.
+const cliInputBuffer = 4096
+
+// cliEnvelopeFits reports whether payload still fits the device buffer once
+// enveloped: JSON escaping grows every newline and quote of a PEM.
+// in: payload. out: true when the envelope is at most cliInputBuffer bytes.
+func cliEnvelopeFits(payload string) bool {
+	env, err := json.Marshal(cliEnvelope{ReqID: "00000000-0000-0000-0000-000000000000", Args: payload})
+	return err == nil && len(env) <= cliInputBuffer
 }
 
 // cliLock is a per-device mutex whose wait can end with the caller's deadline.
@@ -276,7 +287,7 @@ func (c *Client) CLIRequestStateful(ctx context.Context, topicPrefix, command, p
 // CLIRequestFieldsStateful is CLIRequestFields under the CLIRequestStateful rule. A payload
 // that cannot go in the envelope is never sent, as its reply could not correlate.
 func (c *Client) CLIRequestFieldsStateful(ctx context.Context, topicPrefix, command string, payload []byte) (*CLIResponse, error) {
-	if !utf8.Valid(payload) || bytes.IndexByte(payload, 0) >= 0 {
+	if !utf8.Valid(payload) || bytes.IndexByte(payload, 0) >= 0 || !cliEnvelopeFits(string(payload)) {
 		return nil, ErrUncorrelated
 	}
 	return c.CLIRequestStateful(ctx, topicPrefix, command, string(payload))
@@ -285,13 +296,71 @@ func (c *Client) CLIRequestFieldsStateful(ctx context.Context, topicPrefix, comm
 // CLIRequestFields sends a "<key>\n<value>" payload (cert.set, secret.set)
 // inside the req_id envelope, so the reply correlates on req_id. Firmware
 // unwraps args before its binary handlers. Bytes JSON cannot carry exactly
-// (invalid UTF-8, NUL) fall back to CLIRequestRaw.
+// (invalid UTF-8, NUL), and a payload whose envelope would pass the device
+// input buffer, fall back to CLIRequestRaw.
 // in: ctx, topicPrefix, command, payload. out: *CLIResponse, error.
 func (c *Client) CLIRequestFields(ctx context.Context, topicPrefix, command string, payload []byte) (*CLIResponse, error) {
-	if utf8.Valid(payload) && bytes.IndexByte(payload, 0) < 0 {
+	if utf8.Valid(payload) && bytes.IndexByte(payload, 0) < 0 && cliEnvelopeFits(string(payload)) {
 		return c.CLIRequest(ctx, topicPrefix, command, string(payload))
 	}
 	return c.CLIRequestRaw(ctx, topicPrefix, command, payload)
+}
+
+// CLISend publishes a CLI command without waiting for its reply, for a command
+// whose reply may never come (restart, cert.clear). It holds the per-device lock
+// for the publish and sends the req_id envelope, so its reply carries its own
+// req_id and no concurrent same-command request takes it. A deadline spent in
+// the lock queue sends nothing. A publish timeout is ErrPublishTimeout.
+// in: ctx, topicPrefix, command, payload. out: error.
+func (c *Client) CLISend(ctx context.Context, topicPrefix, command, payload string) error {
+	if c.c == nil || !c.c.IsConnected() {
+		return errors.New("mqtt client not connected")
+	}
+	lock := c.cliLockFor(topicPrefix)
+	if err := lock.lockCtx(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	env, err := json.Marshal(cliEnvelope{ReqID: uuid.NewString(), Args: payload})
+	if err != nil {
+		return fmt.Errorf("marshal envelope: %w", err)
+	}
+	return c.PublishRaw(CLICommandTopic(topicPrefix, command), env, 0, false)
+}
+
+// CLISendFor sends with CLISend when enveloped, else with CLISendRaw. Callers
+// pass service.FirmwareMeetsFloor for the device, so firmware below the floor
+// gets the raw payload it reads. in: ctx, enveloped, topicPrefix, command, payload. out: error.
+func (c *Client) CLISendFor(ctx context.Context, enveloped bool, topicPrefix, command, payload string) error {
+	if enveloped {
+		return c.CLISend(ctx, topicPrefix, command, payload)
+	}
+	return c.CLISendRaw(ctx, topicPrefix, command, payload)
+}
+
+// CLISendRaw is CLISend without the req_id envelope, for firmware below
+// service.MinFirmwareVersion, which runs an envelope as a literal argument.
+// An empty payload goes out as "{}". Same lock and deadline rules as CLISend.
+// in: ctx, topicPrefix, command, payload. out: error.
+func (c *Client) CLISendRaw(ctx context.Context, topicPrefix, command, payload string) error {
+	if c.c == nil || !c.c.IsConnected() {
+		return errors.New("mqtt client not connected")
+	}
+	lock := c.cliLockFor(topicPrefix)
+	if err := lock.lockCtx(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if payload == "" {
+		payload = "{}"
+	}
+	return c.PublishRaw(CLICommandTopic(topicPrefix, command), []byte(payload), 0, false)
 }
 
 // CLIRequestRaw sends a CLI command with a raw byte payload, used for the

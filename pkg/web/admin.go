@@ -38,10 +38,9 @@ func (s *Server) handleAdminIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var totalUsers, totalDevices int
-	for _, t := range tenants {
-		u, d := s.countTenantUsersDevices(t.ID)
-		totalUsers += u
-		totalDevices += d
+	for _, u := range s.tenantUsage(r) {
+		totalUsers += u.Users
+		totalDevices += u.Devices
 	}
 	pendingWaitlist, err := s.services.Auth.CountPendingWaitlist()
 	if err != nil {
@@ -237,7 +236,7 @@ const tenantSuperAdminMsg = "That tenant holds a super-admin account, so it cann
 
 // tenantDeviceResult is what the per-device cascade left behind.
 type tenantDeviceResult struct {
-	notDeleted  int      // refused by the recovery gate, revoke or DB delete failed, or stopped
+	notDeleted  int      // refused by the recovery gate or a running write, revoke or DB delete failed, or stopped
 	notStarted  int      // never started, shutdown came first
 	revokedKept []string // device ids revoked, then stopped before the DB delete
 	brokerLive  []string // device ids whose broker client may still be live
@@ -276,7 +275,7 @@ func (s *Server) deleteTenantDevices(ctx context.Context, user *service.User, de
 		case cascadeMoved:
 			// Left the tenant or is gone. Tenants.Delete re-checks what is left.
 			continue
-		case cascadeRefused, cascadeFailed:
+		case cascadeRefused, cascadeFailed, cascadeBusy:
 			res.notDeleted++
 			continue
 		case cascadeStopped:
@@ -480,52 +479,37 @@ func (s *Server) handleAdminWaitlistDelete(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, flashWaitlistDeleted.on("/admin/waitlist"), http.StatusFound)
 }
 
-// countTenantUsersDevices returns user/device counts for a tenant; best-effort, errors logged as zero so the dashboard still renders.
-// in: tenant slug. out: user_count, device_count.
-func (s *Server) countTenantUsersDevices(tenantID string) (int, int) {
-	users, devices, _ := s.countTenantUsage(tenantID)
-	return users, devices
+// tenantUsage returns every tenant's usage counts. A failed count logs and leaves
+// the counts at zero, so the page still renders.
+// in: request. out: usage by tenant slug.
+func (s *Server) tenantUsage(r *http.Request) map[string]service.TenantUsage {
+	usage, err := s.services.Tenants.UsageAny(r.Context())
+	if err != nil {
+		slog.Warn("tenant usage count failed", "err", err)
+	}
+	return usage
 }
 
 // adminTenantRows builds the tenants list rows with their usage counts.
 // in: request, tenants. out: rows.
 func (s *Server) adminTenantRows(r *http.Request, tenants []service.Tenant) []adminTenantRow {
 	effective := authmw.EffectiveTenantID(r)
+	usage := s.tenantUsage(r)
 	rows := make([]adminTenantRow, 0, len(tenants))
 	for _, t := range tenants {
-		uc, dc, ec := s.countTenantUsage(t.ID)
-		sc, err := s.services.Tenants.CountSubscribersAny(t.ID)
-		if err != nil {
-			slog.Warn("tenant subscriber count failed", "tenant", t.ID, "err", err)
-		}
+		u := usage[t.ID]
 		rows = append(rows, adminTenantRow{
 			Tenant:          t,
-			UserCount:       uc,
-			DeviceCount:     dc,
-			EventCount:      ec,
-			SubscriberCount: sc,
+			UserCount:       u.Users,
+			DeviceCount:     u.Devices,
+			EventCount:      u.RecentAlerts,
+			SubscriberCount: u.Subscribers,
 			IsDefault:       t.ID == "default",
 			IsCurrent:       t.ID == effective,
 			CrossTenantRead: s.services.Settings.GetBool(t.ID, "mqtt_cross_tenant_read", t.ID == "default"),
 		})
 	}
 	return rows
-}
-
-// countTenantUsage returns users, devices, and alerts in the last day.
-// in: tenant slug. out: three counts. A failed count is zero so the page still renders.
-func (s *Server) countTenantUsage(tenantID string) (int, int, int) {
-	users, devices, err := s.services.Tenants.CountMembers(tenantID)
-	if err != nil {
-		slog.Warn("tenant count failed", "tenant", tenantID, "err", err)
-		return 0, 0, 0
-	}
-	events, err := s.services.Tenants.CountRecentAlertsAny(tenantID)
-	if err != nil {
-		slog.Warn("tenant alert count failed", "tenant", tenantID, "err", err)
-		return users, devices, 0
-	}
-	return users, devices, events
 }
 
 func (s *Server) quotaUsers() int {
@@ -757,6 +741,35 @@ func (s *Server) handleAdminTenantUserSendReset(w http.ResponseWriter, r *http.R
 		Detail: map[string]any{"email": u.Email},
 	})
 	http.Redirect(w, r, flashUserResetSent.on("/admin/tenants/"+slug+"/users/"+uid.String()+"/edit"), http.StatusFound)
+}
+
+// handleAdminTenantUserClearSecondFactor turns TOTP off and removes every passkey
+// of a locked-out user, with an audit row. The password and sessions stay.
+// in: writer, POST /admin/tenants/{slug}/users/{user_id}/clear-2fa. out: 302.
+func (s *Server) handleAdminTenantUserClearSecondFactor(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	uid, err := uuid.Parse(r.PathValue("user_id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	cleared, err := s.services.Auth.ClearSecondFactors(slug, uid)
+	if errors.Is(err, service.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		slog.Error("admin user second factor clear failed", "user_id", uid, "err", err)
+		http.Error(w, "clear failed", http.StatusInternalServerError)
+		return
+	}
+	slog.Info("auth.second_factor.state_change", "from", "enrolled", "to", "cleared",
+		"user_id", uid, "tenant", slug, "totp", cleared.TOTP, "passkeys", cleared.Passkeys)
+	s.audit(r.Context(), authmw.CurrentUser(r), authz.UserClearSecondFactor, service.AuditEntry{
+		TargetType: "user", TargetID: uid.String(), TenantID: slug,
+		Detail: map[string]any{"totp": cleared.TOTP, "passkeys": cleared.Passkeys},
+	})
+	http.Redirect(w, r, flashUserFactorsCleared.on("/admin/tenants/"+slug+"/users/"+uid.String()+"/edit"), http.StatusFound)
 }
 
 // ---------------------------------------------------------------------------

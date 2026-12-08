@@ -77,23 +77,24 @@
     return JSON.stringify(Blockly.serialization.workspaces.save(ws));
   }
 
+  // An error answer shows its own text, never a JSON parse error.
+  function readJSON(res) {
+    return res.text().then(function (t) {
+      if (!res.ok) throw new Error(t.trim() || res.statusText);
+      return JSON.parse(t);
+    });
+  }
+
   function post(path, body) {
     return fetch(base + path, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
       body: JSON.stringify(body),
-    }).then(function (res) {
-      return res.text().then(function (t) {
-        if (!res.ok) throw new Error(t.trim() || res.statusText);
-        return JSON.parse(t);
-      });
-    });
+    }).then(readJSON);
   }
 
   function poll(id, deadline) {
-    return fetch(base + "/push/result?id=" + encodeURIComponent(id)).then(function (r) {
-      return r.json();
-    }).then(function (res) {
+    return fetch(base + "/push/result?id=" + encodeURIComponent(id)).then(readJSON).then(function (res) {
       if (res.status === "pending") {
         if (Date.now() > deadline) throw new Error("no answer from the device yet, check again later");
         return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () {
@@ -122,7 +123,7 @@
     });
   }
 
-  fetch(base + "/workspace").then(function (r) { return r.json(); }).then(function (res) {
+  fetch(base + "/workspace").then(readJSON).then(function (res) {
     if (res.managed) {
       status("The operator manages the rules on this device.", false);
       // Only an operator gets Save here: seed so the handover has a rules block.

@@ -20,25 +20,30 @@ const DefaultSubscriptionSeverity = "warn"
 // in a savepoint so a failure here never undoes the pairing, only logs.
 // in: ctx, the pairing tx (tenant-scoped), tenant id, device pk. out: none.
 func ensureTenantSubscriptionTx(ctx context.Context, tx pgx.Tx, tenantID string, devicePk uuid.UUID) {
-	sp, err := tx.Begin(ctx)
-	if err == nil {
-		var userID uuid.UUID
-		userID, err = defaultSubscriptionTx(ctx, sp, tenantID, devicePk)
-		if err == nil {
-			err = sp.Commit(ctx)
-		}
-		if err == nil && userID != uuid.Nil {
-			slog.Info("alert.subscription.default_created",
-				"tenant", tenantID, "device_pk", devicePk, "user_id", userID, "min_severity", DefaultSubscriptionSeverity)
-			return
-		}
-		if err != nil {
-			_ = sp.Rollback(ctx)
-		}
-	}
+	userID, err := defaultSubscriptionSavepoint(ctx, tx, tenantID, devicePk)
 	if err != nil {
 		slog.Error("alert.subscription.default_failed", "tenant", tenantID, "device_pk", devicePk, "err", err)
+		return
 	}
+	if userID != uuid.Nil {
+		slog.Info("alert.subscription.default_created",
+			"tenant", tenantID, "device_pk", devicePk, "user_id", userID, "min_severity", DefaultSubscriptionSeverity)
+	}
+}
+
+// defaultSubscriptionSavepoint runs defaultSubscriptionTx in its own savepoint.
+// in: ctx, the pairing tx, tenant id, device pk. out: the subscribed user, error.
+func defaultSubscriptionSavepoint(ctx context.Context, tx pgx.Tx, tenantID string, devicePk uuid.UUID) (uuid.UUID, error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	userID, err := defaultSubscriptionTx(ctx, sp, tenantID, devicePk)
+	if err != nil {
+		_ = sp.Rollback(ctx)
+		return uuid.Nil, err
+	}
+	return userID, sp.Commit(ctx)
 }
 
 // subCoversPaired keeps subscription rows (alias s) that cover all devices or a paired one.

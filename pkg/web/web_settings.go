@@ -101,6 +101,7 @@ func (s *Server) loadSettingsData(r *http.Request) (map[string]interface{}, erro
 		"Passkeys":        passkeys,
 		"PasskeysEnabled": s.services.Auth.PasskeysEnabled(),
 		"PasskeyError":    r.URL.Query().Get("err") == "passkey-password",
+		"PasskeyLimited":  r.URL.Query().Get("err") == "passkey-ratelimited",
 		"LoadWarning":     warn,
 	}, nil
 }

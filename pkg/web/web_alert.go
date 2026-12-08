@@ -20,17 +20,22 @@ func (s *Server) handleAlertList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "alerts fetch failed", http.StatusInternalServerError)
 		return
 	}
+	// A failed part leaves its section empty and sets LoadWarning, like settings.
+	warn := false
 	rules, err := s.services.Alerts.ListTrendRules(r.Context(), tenantID)
 	if err != nil {
 		slog.Error("alerts.load_failed", "part", "trend_rules", "tenant", tenantID, "err", err)
+		warn = true
 	}
 	metrics, err := s.services.Alerts.TrendMetrics(r.Context(), tenantID)
 	if err != nil {
 		slog.Error("alerts.load_failed", "part", "trend_metrics", "tenant", tenantID, "err", err)
+		warn = true
 	}
 	devices, err := s.services.Devices.ListByTenant(tenantID)
 	if err != nil {
 		slog.Error("alerts.load_failed", "part", "devices", "tenant", tenantID, "err", err)
+		warn = true
 	}
 	// Rules the caller may change, and the add-form targets, by the Lua rules check.
 	me := authmw.CurrentUser(r)
@@ -62,5 +67,6 @@ func (s *Server) handleAlertList(w http.ResponseWriter, r *http.Request) {
 		"SavedSection":  r.URL.Query().Get("saved"),
 		"ErrSection":    r.URL.Query().Get("err"),
 		"AlertsUnheard": s.alertsUnheard(r, tenantID),
+		"LoadWarning":   warn,
 	})
 }

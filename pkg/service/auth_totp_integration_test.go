@@ -13,6 +13,7 @@ import (
 )
 
 func TestFinishTOTPLoginAny_AcceptsOneGoodCodeAndReturnsTheMethod(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	const tenant = "totp-rt"
@@ -59,6 +60,7 @@ func TestFinishTOTPLoginAny_AcceptsOneGoodCodeAndReturnsTheMethod(t *testing.T) 
 }
 
 func TestFinishTOTPLoginAny_FifthWrongCodeDeletesTheChallenge(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	const tenant = "totp-cap"
@@ -92,6 +94,7 @@ func TestFinishTOTPLoginAny_FifthWrongCodeDeletesTheChallenge(t *testing.T) {
 }
 
 func TestFinishTOTPLoginAny_CorruptSecretIsNotABadCode(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	const tenant = "totp-bad"

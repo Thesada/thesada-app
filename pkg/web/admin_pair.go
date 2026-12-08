@@ -385,6 +385,13 @@ func (s *Server) handleAdminDevicePairIssue(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, flashPairCA.on("/admin/devices/pair"), http.StatusFound)
 		return
 	}
+	// The flow sets mqtt.port, so a staged write must not run beside it.
+	claim, claimed := s.claimDeviceWrite(device.ID, pairClaimTTL)
+	if !claimed {
+		http.Redirect(w, r, flashPairBusy.on("/admin/devices/pair"), http.StatusFound)
+		return
+	}
+	defer s.releaseDeviceWrite(device.ID, claim)
 
 	cn := service.DeviceCertCN(device.TenantID, device.DeviceID)
 	certPEM, keyPEM, serialHex, err := s.ca.SignDeviceCert(cn, pki.DeviceCertValidity)
@@ -430,8 +437,19 @@ func (s *Server) handleAdminDevicePairIssue(w http.ResponseWriter, r *http.Reque
 		s.failPairIssue(w, r, device, certID, cn, serialHex, "push_client_key", flashPairPushKey)
 		return
 	}
-	if msg, ok := s.runCLI(r.Context(), topicPrefix, "config.set",
-		fmt.Sprintf("mqtt.port %d", s.cfg.MQTTDeviceMTLSPort)); !ok {
+	// Reads running across the port change turn stale. Without the mark nothing is sent.
+	change, err := s.markConfigChanging(r.Context(), device, cmdClaimTTL(cliSendTimeout))
+	if err != nil {
+		slog.Error("pair issue: could not record the config change", "device", device.ID, "err", err)
+		s.failPairIssue(w, r, device, certID, cn, serialHex, "config_mark", flashPairPort)
+		return
+	}
+	msg, ok := s.runCLI(r.Context(), topicPrefix, "config.set",
+		fmt.Sprintf("mqtt.port %d", s.cfg.MQTTDeviceMTLSPort))
+	if merr := s.endConfigChange(r.Context(), device, change); merr != nil {
+		slog.Error("pair issue: mark config changed after config.set", "device", device.ID, "err", merr)
+	}
+	if !ok {
 		slog.Error("config.set mqtt.port failed", "device", device.ID, "err", msg)
 		s.failPairIssue(w, r, device, certID, cn, serialHex, "config_set_port", flashPairPort)
 		return
@@ -503,7 +521,10 @@ func (s *Server) handleAdminDevicePairIssue(w http.ResponseWriter, r *http.Reque
 	// the device-delete cascade pattern in preemptiveCertClear. Best-
 	// effort fire-and-forget: device reboots before any response.
 	restartTopic := mqtt.CLICommandTopic(topicPrefix, "restart")
-	if perr := s.mqtt.PublishRaw(restartTopic, []byte("{}"), 0, false); perr != nil {
+	sendCtx, sendCancel := context.WithTimeout(finalizeCtx, cliSendTimeout)
+	perr := s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), topicPrefix, "restart", "")
+	sendCancel()
+	if perr != nil {
 		slog.Warn("pair issue: cli/restart publish failed",
 			"device", device.ID, "topic", restartTopic, "err", perr)
 	} else {
@@ -588,6 +609,12 @@ func (s *Server) pushCertPart(ctx context.Context, topicPrefix, partType, pem st
 	}
 	return "", true
 }
+
+// cliSendTimeout bounds one CLISend, the wait for the device lock included.
+const cliSendTimeout = 10 * time.Second
+
+// pairClaimTTL outlasts a pair issue: its bounded CLI steps, dynsec and the DB writes.
+const pairClaimTTL = 5 * time.Minute
 
 // runCLI is a short helper for text-payload CLI commands that stay online
 // (config.set, restart-free ops). Returns a user-facing query string on
@@ -755,6 +782,13 @@ func (s *Server) handleAdminDevicePairRevoke(w http.ResponseWriter, r *http.Requ
 	if !proceed {
 		return
 	}
+	// Taken before the revoke commits: the pre-emptive clear after it flips mqtt.port.
+	claim, claimed := s.claimDeviceWrite(device.ID, clearClaimTTL)
+	if !claimed {
+		http.Redirect(w, r, flashPairBusy.on("/admin/devices/pair"), http.StatusFound)
+		return
+	}
+	defer s.releaseDeviceWrite(device.ID, claim)
 	if err := s.services.Certificates.Revoke(r.Context(), device.TenantID, device.ID); err != nil {
 		slog.Error("revoke device cert failed", "device", device.ID, "err", err)
 		http.Redirect(w, r, flashPairRevokeFailed.on("/admin/devices/pair"), http.StatusFound)

@@ -49,9 +49,9 @@ One Go binary. Goroutines for HTTP, MQTT subscriber, background workers. No micr
 
 ## Requirements
 
-- Go 1.26.10 (the `go` directive in `go.mod`)
+- Go 1.26.11 (the `go` directive in `go.mod`)
 - Postgres 14+
-- Device firmware (thesada-fw) 1.4.5 or later. Older or unknown firmware gets no file saves, rule pushes or drift snapshots, see "A stored device reply echoes its request id" in [docs/invariants.md](docs/invariants.md)
+- Device firmware (thesada-fw) 26.06.1 or later, the first CalVer release (the code floor is 1.4.5, so 1.4.5 to 1.5.0 pass too). Older or unknown firmware gets no file saves, rule pushes or drift snapshots, see "A stored device reply echoes its request id" in [docs/invariants.md](docs/invariants.md)
 - The Tailwind v4 standalone binary, downloaded into `tools/tailwindcss`:
 
   ```
@@ -102,10 +102,13 @@ Optional (but recommended):
   unset and bootstrap manually.
 - `THESADA_BASE_URL` - public base URL used for magic link emails. Default
   `http://localhost:8080`. Set to the real URL clients can reach.
-- `THESADA_WEBAUTHN_RP_ID` - passkey relying party, a host name. Default:
-  the host of `THESADA_BASE_URL`.
+- `THESADA_WEBAUTHN_RP_ID` - passkey relying party, a bare host name that is
+  each origin's host or a parent domain of it, else the app refuses to start.
+  Default: the host of `THESADA_BASE_URL`.
 - `THESADA_WEBAUTHN_ORIGINS` - comma-separated browser origins allowed to
   answer a passkey ceremony. Default: the origin of `THESADA_BASE_URL`.
+- `THESADA_DATABASE_URL_MIGRATE` - the schema owner role `migrate` runs as.
+  Default: `THESADA_DATABASE_URL`. See `docs/runbook.md`, Migrations.
 - `THESADA_HTTP_ADDR` - default `:8080`
 - `THESADA_MQTT_URL` / `_USER` / `_PASS` / `_CLIENT_ID` / `_TOPIC_ROOT` - MQTT
   subscriber. If `THESADA_MQTT_URL` is empty, the subscriber is disabled.
@@ -152,8 +155,14 @@ login is magic-link only.
 
 AGPL-3.0-only. The firmware (thesada-fw) is GPL-3.0-only; this companion app is AGPL-3.0 because it is intended to be run as a network service. AGPL section 13 obligates network operators to share modifications with users who interact with the running service.
 
-## Related
+## Part of Thesada
 
-- [thesada-fw](https://github.com/Thesada/thesada-fw) - device firmware (ESP32, GPL-3.0-only)
-- [thesada-doc](https://github.com/Thesada/thesada-doc) - documentation site source
-- [thesada.io](https://thesada.io) - project site and docs
+Thesada is one product in three open parts. [thesada.io](https://thesada.io) shows how they fit
+together, with the docs for each.
+
+| Part | Repository | Licence |
+|---|---|---|
+| Hardware: the base carrier board and the printed node case | [Thesada/thesada-hw](https://github.com/Thesada/thesada-hw) | CERN-OHL-P-2.0 |
+| Firmware: the ESP32 nodes that measure and alert | [Thesada/thesada-fw](https://github.com/Thesada/thesada-fw) | GPL-3.0 |
+| Web app: stores readings, sends alerts, manages devices | **this repo** | AGPL-3.0 |
+| Docs | [thesada.io](https://thesada.io), source in [Thesada/thesada-doc](https://github.com/Thesada/thesada-doc) | CC BY-NC-SA 4.0 |

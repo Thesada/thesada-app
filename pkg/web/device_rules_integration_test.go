@@ -5,6 +5,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -63,6 +64,7 @@ func tenantSession(t *testing.T, f crossTenantFixture, email string, admin bool)
 // owner and a tenant admin save, a foreign block is refused, and an
 // operator-owned slot is neither shown nor overwritten.
 func TestDeviceRules_RolesSaveAndRefusals(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	dev := "/devices/" + f.device.String()
 	_, viewer := tenantSession(t, f, "viewer@ct-a.test", false)
@@ -129,6 +131,7 @@ func TestDeviceRules_RolesSaveAndRefusals(t *testing.T) {
 // TestDeviceRules_PushWritesServerLuaAndReloads drives the push body over a
 // real broker: the device gets the Lua the server generated, then lua.reload.
 func TestDeviceRules_PushWritesServerLuaAndReloads(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -195,6 +198,7 @@ func TestDeviceRules_PushWritesServerLuaAndReloads(t *testing.T) {
 // workspace over a managed slot is refused and the operator's script stays,
 // so a later push cannot replace it with no rules. A real rule hands it over.
 func TestDeviceRules_OperatorHandoverNeedsRules(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	dev := "/devices/" + f.device.String()
 	ctx := context.Background()
@@ -222,5 +226,150 @@ func TestDeviceRules_OperatorHandoverNeedsRules(t *testing.T) {
 	ws, err := f.env.Services.RuleWorkspaces.Latest(ctx, ctTenantA, f.device, service.DefaultRuleSlot)
 	if err != nil || ws == nil || ws.Source != "tenant" {
 		t.Fatalf("handover did not land: %+v err = %v", ws, err)
+	}
+}
+
+// TestDeviceRules_PushHandlerHoldsTheClaimAndAuditsBeforeAndAfter drives push
+// through the handler: the write claim holds through lua.reload, a pending audit
+// row is there before the first device write, a second row with the same push
+// id names how the push ended, and a finished push reads the same on every poll.
+func TestDeviceRules_PushHandlerHoldsTheClaimAndAuditsBeforeAndAfter(t *testing.T) {
+	t.Parallel()
+	env := servicetest.Start(t)
+	broker := mqtttest.StartMosquitto(t)
+	bs := startWebBrokerServer(t, env, broker)
+	s := New(bs.cfg, env.Services, nil, bs.mqtt, nil, nil)
+	ctx := context.Background()
+
+	const tenant = "rulespush-h"
+	env.SeedTenant(t, tenant)
+	prefix := "thesada/" + tenant + "/dev1"
+	pk, err := env.Services.Devices.Upsert(tenant, "dev1", "", service.MinFirmwareVersion, "", prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := env.Services.Auth.CreateUser(tenant, "admin@push.test", "admin", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _, err := env.Services.Auth.CreateSession(tenant, admin.ID, "magic_link", "go-test", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := &http.Cookie{Name: authmw.CookieName, Value: tok}
+	fd := mqtttest.NewFakeDevice(t, broker, prefix)
+	dfs := serveDeviceFS(fd, map[string]string{})
+	// pushRows reads every push audit detail, oldest first. It runs on broker goroutines too.
+	pushRows := func() []map[string]any {
+		rows, err := env.Super.Query(ctx, `SELECT detail FROM admin_audit WHERE action = 'rules.tenant_push' ORDER BY id`)
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		defer rows.Close()
+		var out []map[string]any
+		for rows.Next() {
+			var raw []byte
+			var d map[string]any
+			if err := rows.Scan(&raw); err != nil {
+				t.Error(err)
+				return nil
+			}
+			if err := json.Unmarshal(raw, &d); err != nil {
+				t.Error(err)
+				return nil
+			}
+			out = append(out, d)
+		}
+		return out
+	}
+	var atWrite, atReload []map[string]any
+	wrote := false
+	fd.Handle("fs.write", func(_ string, raw []byte) []mqtttest.Response {
+		if !wrote {
+			wrote, atWrite = true, pushRows()
+		}
+		path, content, _ := strings.Cut(string(raw), "\n")
+		dfs.mu.Lock()
+		dfs.files[path] = content
+		dfs.mu.Unlock()
+		return mqtttest.OK(fmt.Sprintf("Wrote %d bytes to %s", len(content), path))
+	})
+	var claimedDuringReload bool
+	fd.Handle("lua.reload", func(string, []byte) []mqtttest.Response {
+		if c, ok := s.claimDeviceWrite(pk, time.Minute); ok {
+			claimedDuringReload = true
+			s.releaseDeviceWrite(pk, c)
+		}
+		atReload = pushRows()
+		return []mqtttest.Response{{OK: true, Output: []string{"Lua reloaded"}}}
+	})
+
+	dev := "/devices/" + pk.String()
+	if rec := postPasskeyJSON(t, s, dev+"/rules/workspace", tenantRulesJSON(t, testRuleFields()), session); rec.Code != http.StatusOK {
+		t.Fatalf("save = %d %s", rec.Code, rec.Body.String())
+	}
+	held, ok := s.claimDeviceWrite(pk, time.Minute)
+	if !ok {
+		t.Fatal("claim")
+	}
+	if busy := postPasskeyJSON(t, s, dev+"/rules/push", []byte(`{}`), session); busy.Code != http.StatusConflict {
+		t.Fatalf("push on a claimed device = %d %s, want 409", busy.Code, busy.Body.String())
+	}
+	if rows := pushRows(); len(rows) != 0 {
+		t.Fatalf("a refused push left audit rows %v", rows)
+	}
+	s.releaseDeviceWrite(pk, held)
+
+	push := postPasskeyJSON(t, s, dev+"/rules/push", []byte(`{}`), session)
+	if push.Code != http.StatusOK {
+		t.Fatalf("push = %d %s", push.Code, push.Body.String())
+	}
+	var started struct {
+		ID string `json:"request_id"`
+	}
+	_ = json.Unmarshal(push.Body.Bytes(), &started)
+	poll := func() map[string]any {
+		var out map[string]any
+		_ = json.Unmarshal(getAs(s, dev+"/rules/push/result?id="+started.ID, session).Body.Bytes(), &out)
+		return out
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	res := poll()
+	for res["status"] == "pending" && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		res = poll()
+	}
+	if res["status"] != "done" {
+		t.Fatalf("push result = %v, want done", res)
+	}
+	if again := poll(); again["status"] != "done" {
+		t.Fatalf("second read of a finished push = %v, want done again", again)
+	}
+	if claimedDuringReload {
+		t.Fatal("another write could claim the device while lua.reload ran")
+	}
+	if len(atWrite) != 1 || atWrite[0]["status"] != "pending" || atWrite[0]["push_id"] != started.ID ||
+		atWrite[0]["sha256"] == nil {
+		t.Fatalf("push audit rows at the first device write = %v, want one pending row for push %s", atWrite, started.ID)
+	}
+	if len(atReload) != 1 || atReload[0]["status"] != "pending" {
+		t.Fatalf("push audit rows during lua.reload = %v, want only the pending row", atReload)
+	}
+	// The result row is written just after the entry turns done.
+	rows := pushRows()
+	for len(rows) < 2 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		rows = pushRows()
+	}
+	if len(rows) != 2 {
+		t.Fatalf("push audit rows = %v, want the pending row and the result row", rows)
+	}
+	if end := rows[1]; end["status"] != "done" || end["reloaded"] != true || end["push_id"] != started.ID {
+		t.Fatalf("push result audit detail = %v, want status done and reloaded for push %s", end, started.ID)
+	}
+	if other := getAs(s, "/devices/"+uuid.New().String()+"/rules/push/result?id="+started.ID, session); other.Code == http.StatusOK &&
+		strings.Contains(other.Body.String(), `"done"`) {
+		t.Fatal("a push result read on another device")
 	}
 }

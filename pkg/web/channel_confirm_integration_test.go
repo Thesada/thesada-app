@@ -113,6 +113,7 @@ func (c confirmWeb) confirmed(t *testing.T, id uuid.UUID) bool {
 }
 
 func TestChannelConfirmWeb_GetChangesNothingPostConfirmsOnce(t *testing.T) {
+	t.Parallel()
 	c := startConfirmWeb(t)
 	uid, session := c.session(t, "cc-web", "owner@cc.test")
 	id, loc := c.addEmailChannel(t, uid, session, "friend@elsewhere.test")
@@ -159,6 +160,7 @@ func TestChannelConfirmWeb_GetChangesNothingPostConfirmsOnce(t *testing.T) {
 }
 
 func TestChannelConfirmWeb_BadTokenPage(t *testing.T) {
+	t.Parallel()
 	c := startConfirmWeb(t)
 	for _, path := range []string{"/alerts/channels/confirm?token=nope", "/alerts/channels/confirm"} {
 		rec := httptest.NewRecorder()
@@ -176,6 +178,7 @@ func TestChannelConfirmWeb_BadTokenPage(t *testing.T) {
 }
 
 func TestChannelConfirmWeb_ResendIsCappedAndOwnerOnly(t *testing.T) {
+	t.Parallel()
 	c := startConfirmWeb(t)
 	uid, session := c.session(t, "cc-cap", "owner@cap.test")
 	_, outsider := c.session(t, "cc-other", "outsider@other.test")

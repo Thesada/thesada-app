@@ -233,6 +233,23 @@ func (s *DeviceService) GetByIDsAny(ctx context.Context, ids []uuid.UUID) ([]Dev
 	return out, err
 }
 
+// scanDevices appends every row of the full device SELECT to *out, stopping at
+// the first scan failure.
+// in: rows, destination slice. out: rows.Err, or nil when rows ran to the end.
+func scanDevices(rows pgx.Rows, out *[]Device) error {
+	for rows.Next() {
+		var d Device
+		if err := rows.Scan(&d.ID, &d.TenantID, &d.OwnerUserID, &d.DeviceID, &d.PairingKey, &d.PairedAt,
+			&d.DisplayName, &d.HardwareType, &d.FirmwareVersion, &d.LastSeenAt,
+			&d.MQTTTopicPrefix, &d.CreatedAt, &d.LastUptimeSeconds, &d.LastUptimeAt,
+			&d.LastHeapFree, &d.LastRSSI); err != nil {
+			return err
+		}
+		*out = append(*out, d)
+	}
+	return rows.Err()
+}
+
 // ListAllForAdmin returns every device row across every tenant, ordered by
 // tenant then last_seen_at DESC. Used by the super-admin device reassignment
 // UI. Do not call from a tenant-scoped handler - use ListByTenant.
@@ -268,17 +285,7 @@ func (s *DeviceService) ListAllForAdmin(ctx context.Context) ([]Device, error) {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			var d Device
-			if err := rows.Scan(&d.ID, &d.TenantID, &d.OwnerUserID, &d.DeviceID, &d.PairingKey, &d.PairedAt,
-				&d.DisplayName, &d.HardwareType, &d.FirmwareVersion, &d.LastSeenAt,
-				&d.MQTTTopicPrefix, &d.CreatedAt, &d.LastUptimeSeconds, &d.LastUptimeAt,
-				&d.LastHeapFree, &d.LastRSSI); err != nil {
-				return err
-			}
-			out = append(out, d)
-		}
-		return rows.Err()
+		return scanDevices(rows, &out)
 	})
 	if err != nil {
 		return nil, err
@@ -297,7 +304,8 @@ func (s *DeviceService) ListAllForAdmin(ctx context.Context) ([]Device, error) {
 // the UPDATE: the new tenant_id never matches the GUC (whichever tenant
 // was set, the row is being moved to a different one).
 // An unrecorded broker identity is pinned to the old tenant first, the one
-// it was issued under, so the move cannot rename it. A reassign to the device's own tenant writes nothing.
+// it was issued under, so the move cannot rename it. Trend rules that name the device
+// are deleted and its open trend alerts cleared. A reassign to the device's own tenant writes nothing.
 // in: ctx, device pk, target tenant slug. out: error.
 func (s *DeviceService) Reassign(ctx context.Context, id uuid.UUID, targetTenant string) error {
 	return db.WithAdminAudit(ctx, s.pools.Admin, "device.reassign", func(tx pgx.Tx) error {
@@ -339,6 +347,15 @@ func (s *DeviceService) Reassign(ctx context.Context, id uuid.UUID, targetTenant
 		if _, err := tx.Exec(ctx, `DELETE FROM device_config_secrets WHERE device_pk = $1`, id); err != nil {
 			return err
 		}
+		// Rules naming the device are the old tenant's and would sit inert there. Every open
+		// trend alert on it came from an old-tenant rule, which no longer evaluates it.
+		if _, err := tx.Exec(ctx, `DELETE FROM alert_rules WHERE device_pk = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE device_alerts SET cleared_at = now()
+			WHERE device_pk = $1 AND code LIKE 'trend.%' AND cleared_at IS NULL`, id); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx,
 			`UPDATE devices SET tenant_id = $1 WHERE id = $2`, targetTenant, id)
 		return err
@@ -377,17 +394,7 @@ func (s *DeviceService) ListByTenant(tenantID string) ([]Device, error) {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			var d Device
-			if err := rows.Scan(&d.ID, &d.TenantID, &d.OwnerUserID, &d.DeviceID, &d.PairingKey, &d.PairedAt,
-				&d.DisplayName, &d.HardwareType, &d.FirmwareVersion, &d.LastSeenAt,
-				&d.MQTTTopicPrefix, &d.CreatedAt, &d.LastUptimeSeconds, &d.LastUptimeAt,
-				&d.LastHeapFree, &d.LastRSSI); err != nil {
-				return err
-			}
-			result = append(result, d)
-		}
-		return rows.Err()
+		return scanDevices(rows, &result)
 	})
 	if err != nil {
 		return nil, err

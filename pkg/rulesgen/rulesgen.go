@@ -108,11 +108,21 @@ func Parse(workspaceJSON string) ([]Rule, error) {
 	if root == nil {
 		return nil, nil
 	}
+	// The root holds RULES and nothing else: a block hidden anywhere else would
+	// be saved and then break the editor's load for every viewer.
+	for name := range root.Inputs {
+		if name != "RULES" {
+			return nil, fmt.Errorf("%w: unsupported input %q on the rules block", ErrInvalid, name)
+		}
+	}
+	if nextBlock(root) != nil {
+		return nil, fmt.Errorf("%w: a block after the rules block", ErrInvalid)
+	}
 	var rules []Rule
 	first := root.Inputs["RULES"].Block
 	for b := first; b != nil; b = nextBlock(b) {
-		if b.Type != RuleBlock {
-			return nil, fmt.Errorf("%w: unsupported block %q", ErrInvalid, b.Type)
+		if err := checkRuleBlock(b); err != nil {
+			return nil, err
 		}
 		if len(rules) == MaxRules {
 			return nil, fmt.Errorf("%w: more than %d rules", ErrInvalid, MaxRules)
@@ -136,9 +146,21 @@ func nextBlock(b *wsBlock) *wsBlock {
 // checkTypes walks a loose chain so a hidden foreign block cannot ride along.
 func checkTypes(b *wsBlock) error {
 	for ; b != nil; b = nextBlock(b) {
-		if b.Type != RuleBlock {
-			return fmt.Errorf("%w: unsupported block %q", ErrInvalid, b.Type)
+		if err := checkRuleBlock(b); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// checkRuleBlock refuses another block type, and any input: a rule block has
+// fields only, so a block under an input is one the editor never made.
+func checkRuleBlock(b *wsBlock) error {
+	if b.Type != RuleBlock {
+		return fmt.Errorf("%w: unsupported block %q", ErrInvalid, b.Type)
+	}
+	if len(b.Inputs) > 0 {
+		return fmt.Errorf("%w: a rule block carries an input", ErrInvalid)
 	}
 	return nil
 }

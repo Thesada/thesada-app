@@ -45,6 +45,7 @@ func seedProvider(t *testing.T, env *servicetest.Env, tenantID, slug, display, s
 }
 
 func TestOAuth(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	oa := env.Services.OAuth
 	users := env.Services.Auth // seeds users for identity links

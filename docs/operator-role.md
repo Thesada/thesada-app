@@ -23,6 +23,7 @@ Each capability lists where it lives. Each **gap** is an operation an operator w
 | Tenants | Create / delete a tenant (delete guards the default tenant + an active impersonation target) | `/admin/tenants`, `/admin/tenants/{slug}/delete` |
 | Users | List / create / edit / delete a user in **any** tenant; toggle a user's admin flag | `/admin/tenants/{slug}/users/...` |
 | Users | Send a password-reset link | `/admin/tenants/{slug}/users/{id}/send-reset` |
+| Users | Clear a locked-out user's second factor: TOTP off, every passkey removed, the password stays, one `user.clear_second_factor` audit row | `/admin/tenants/{slug}/users/{id}/clear-2fa` |
 | Waitlist | Convert a waitlist entry into a user (into an existing tenant, emails a reset link); delete an entry | `/admin/waitlist/{id}/convert`, `/delete` |
 | View-as | Impersonate a **tenant** (switch effective tenant); clear it | `/admin/impersonate/{slug}` |
 | Devices | List all devices cross-tenant; reassign a device to another tenant (single + bulk) | `/admin/devices`, `/admin/devices/{id}/reassign` |
@@ -46,6 +47,7 @@ These need shell access to the host and, for some, an env var. An operator who o
 | Run DB migrations | `thesada-app migrate` |
 | Encrypt the CA private key at rest | `thesada-app ca-encrypt` (needs `THESADA_CA_KEY_PASSPHRASE`) |
 | Backfill device secrets into the encrypted store | `thesada-app backfill-secrets` |
+| Re-blank stored config snapshots and history with the current secret key pattern | `thesada-app reblank-configs` |
 | Re-key bare legacy `wifi.password` rows to the primary SSID | `thesada-app migrate-legacy-wifi` |
 | Rotate the device-config root KEK (re-wrap every tenant DEK) | `thesada-app rotate-kek` (needs `THESADA_DEVICE_CONFIG_KEK_NEW`) |
 

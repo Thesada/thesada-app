@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"thesada.app/app/pkg/authmw"
 	"thesada.app/app/pkg/authz"
 	"thesada.app/app/pkg/rulesgen"
+	"thesada.app/app/pkg/safego"
 	"thesada.app/app/pkg/service"
 )
 
@@ -241,49 +243,73 @@ func (s *Server) handleDeviceRulesPush(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256([]byte(lua))
 	sha := hex.EncodeToString(sum[:])
-	s.audit(r.Context(), me, authz.RulesTenantPush, service.AuditEntry{
-		TargetType: "device", TargetID: d.ID.String(), TenantID: d.TenantID,
-		Detail: map[string]any{"device_id": d.DeviceID, "path": tenantRulePath, "bytes": len(lua), "sha256": sha},
-	})
-	pushID := s.rulePushes.enqueue()
-	s.rulePushOwner.Store(pushID, d.ID)
+	pushID := s.rulePushes.enqueueFor(d.ID)
 	ctx := context.WithoutCancel(r.Context())
 	prefix := s.deviceTopicPrefix(d)
-	go s.guardRulePush(pushID, d.DeviceID, func() {
-		s.runRulePush(ctx, pushID, claim, d, prefix, lua, sha, me.ID)
-	})
+	s.auditRulePush(ctx, me, d, pushID, len(lua), sha)
+	go func() {
+		// A panic ends the entry, so the page stops polling. runRulePush releases the claim itself.
+		if safego.Run("web.rules_push", func() { s.runRulePush(ctx, pushID, claim, d, prefix, lua, sha, me.ID) }, "device", d.DeviceID) {
+			s.rulePushes.failPending(pushID, "push failed")
+		}
+		s.auditRulePush(ctx, me, d, pushID, len(lua), sha)
+	}()
 	rulesJSON(w, http.StatusOK, map[string]any{"request_id": pushID.String(),
 		"timeout_seconds": int(s.cfg.CLIRequestTimeout.Seconds()) * (writeSteps(len(lua)) + 1)})
 }
 
-// guardRulePush turns a panic in the push into an error entry instead of a crash.
-func (s *Server) guardRulePush(id uuid.UUID, deviceID string, body func()) {
-	defer func() {
-		if p := recover(); p != nil {
-			slog.Error("rules.push_panic", "device", deviceID, "panic", p)
-			s.rulePushes.markError(id, reqStatusError, "push failed")
+// auditRulePush records the push's state: pending before the send, then how it ended.
+// in: ctx, actor, device, push id, Lua bytes, Lua sha256. out: none.
+func (s *Server) auditRulePush(ctx context.Context, me *service.User, d *service.Device, id uuid.UUID, n int, sha string) {
+	detail := map[string]any{"device_id": d.DeviceID, "push_id": id.String(), "path": tenantRulePath, "bytes": n, "sha256": sha}
+	if e := s.rulePushes.get(id); e != nil {
+		detail["status"] = string(e.Status)
+		if e.Response != nil {
+			detail["written"], detail["reloaded"] = e.Response.Written, e.Response.Reloaded
 		}
-	}()
-	body()
+		if e.ErrorMsg != "" {
+			detail["error"] = e.ErrorMsg
+		}
+	}
+	s.audit(ctx, me, authz.RulesTenantPush, service.AuditEntry{
+		TargetType: "device", TargetID: d.ID.String(), TenantID: d.TenantID, Detail: detail,
+	})
 }
 
 // runRulePush is the staged write (shared with the admin path) then lua.reload.
+// The write claim holds through both steps, so no config write lands between them.
 func (s *Server) runRulePush(ctx context.Context, id, claim uuid.UUID, d *service.Device, prefix, lua, sha string, userID uuid.UUID) {
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			s.releaseDeviceWrite(d.ID, claim)
+		}
+	}
+	defer release()
 	inner := s.cliRequests.enqueue()
-	s.runCLIWrite(ctx, inner, claim, d, prefix, tenantRulePath, lua, &userID)
+	s.runCLIWriteThen(ctx, inner, claim, d, prefix, tenantRulePath, lua, &userID, func() {})
 	e := s.cliRequests.get(inner)
 	if e == nil || e.Status != reqStatusDone {
 		msg := "write failed"
 		if e != nil && e.ErrorMsg != "" {
 			msg = e.ErrorMsg
 		}
+		release()
 		s.rulePushes.markError(id, reqStatusError, msg)
+		return
+	}
+	res := &rulePushResult{Written: true, SHA256: sha}
+	if !s.renewDeviceWrite(d.ID, claim, s.cfg.CLIRequestTimeout+time.Minute) {
+		release()
+		s.rulePushes.markError(id, reqStatusError, "rules written, another write took over the device before lua.reload")
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.CLIRequestTimeout)
 	defer cancel()
 	resp, err := s.mqtt.CLIRequest(rctx, prefix, "lua.reload", "")
-	res := &rulePushResult{Written: true, SHA256: sha}
+	// Release before the entry turns terminal, so a write posted on the result is not a 409.
+	release()
 	switch {
 	case err != nil:
 		s.rulePushes.markError(id, reqStatusError, fmt.Sprintf("rules written, lua.reload got no answer: %v", err))
@@ -307,12 +333,8 @@ func (s *Server) handleDeviceRulesPushResult(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
-	owner, found := s.rulePushOwner.Load(id)
 	e := s.rulePushes.get(id)
-	if found && e == nil {
-		s.rulePushOwner.Delete(id)
-	}
-	if !found || owner.(uuid.UUID) != d.ID || e == nil {
+	if e == nil || e.Owner != d.ID {
 		rulesJSON(w, http.StatusOK, map[string]any{"status": "expired", "error": "push not found"})
 		return
 	}
@@ -322,9 +344,6 @@ func (s *Server) handleDeviceRulesPushResult(w http.ResponseWriter, r *http.Requ
 	}
 	if e.ErrorMsg != "" {
 		out["error"] = e.ErrorMsg
-	}
-	if e.Status != reqStatusPending {
-		s.rulePushOwner.Delete(id)
 	}
 	rulesJSON(w, http.StatusOK, out)
 }

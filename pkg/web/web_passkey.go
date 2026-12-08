@@ -68,12 +68,12 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	u, method, err := s.services.Auth.FinishPasskeyLoginAny(c.Value, body)
 	if err != nil {
 		if errors.Is(err, service.ErrExpired) {
-			s.clearTOTPCookie(w, totpPendingCookie, "/login")
+			clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 		}
 		s.passkeyLoginFailed(w, err, "finish")
 		return
 	}
-	s.clearTOTPCookie(w, totpPendingCookie, "/login")
+	clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 	slog.Info("auth.passkey.state_change",
 		"from", "challenged", "to", "passed",
 		"user_id", u.ID, "tenant", u.TenantID, "method", method)
@@ -90,6 +90,9 @@ func (s *Server) passkeyLoginFailed(w http.ResponseWriter, err error, step strin
 	switch {
 	case errors.Is(err, service.ErrExpired):
 		writePasskeyJSON(w, http.StatusUnauthorized, map[string]string{"redirect": "/login"})
+	case errors.Is(err, service.ErrNoCeremony):
+		// A double click or a finish without a begin. The challenge is still open.
+		writePasskeyError(w, http.StatusConflict, "That passkey step was already used. Try the passkey again.")
 	case errors.Is(err, service.ErrBadCredentials):
 		writePasskeyError(w, http.StatusUnauthorized, "That passkey was not accepted.")
 	case errors.Is(err, service.ErrPasskeysOff):
@@ -105,6 +108,11 @@ func (s *Server) passkeyLoginFailed(w http.ResponseWriter, err error, step strin
 func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	u := authmw.CurrentUser(r)
 	if !s.localAccount(w, u) {
+		return
+	}
+	// Before the password, so a server without passkeys spends no reauth attempt.
+	if !s.services.Auth.PasskeysEnabled() {
+		writePasskeyError(w, http.StatusServiceUnavailable, "Passkeys are off on this server.")
 		return
 	}
 	var req passkeyRegisterRequest
@@ -132,7 +140,13 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		Name: passkeyRegCookie, Value: token, Path: "/settings/passkeys",
 		Expires: expires, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 	})
-	slog.Info("auth.passkey.state_change", "from", "off", "to", "pending", "user_id", u.ID, "tenant", u.TenantID)
+	from := "off"
+	if has, err := s.services.Auth.HasPasskeys(u.TenantID, u.ID); err != nil {
+		from = "unknown"
+	} else if has {
+		from = "added"
+	}
+	slog.Info("auth.passkey.state_change", "from", from, "to", "pending", "user_id", u.ID, "tenant", u.TenantID)
 	writeRawJSON(w, opts)
 }
 
@@ -148,7 +162,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writePasskeyError(w, http.StatusBadRequest, "Setup expired. Start again.")
 		return
 	}
-	s.clearPasskeyRegCookie(w)
+	clearCookie(w, passkeyRegCookie, "/settings/passkeys", http.SameSiteStrictMode)
 	var req passkeyFinishRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPasskeyBody)).Decode(&req); err != nil || len(req.Credential) == 0 {
 		writePasskeyError(w, http.StatusBadRequest, "Bad request.")
@@ -157,7 +171,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	err = s.services.Auth.FinishPasskeyRegistration(u.TenantID, u, c.Value, req.Name, req.Credential)
 	switch {
 	case err == nil:
-	case errors.Is(err, service.ErrExpired):
+	case errors.Is(err, service.ErrExpired), errors.Is(err, service.ErrNoCeremony):
 		writePasskeyError(w, http.StatusBadRequest, "Setup expired. Start again.")
 		return
 	case errors.Is(err, service.ErrBadCredentials):
@@ -192,7 +206,11 @@ func (s *Server) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok, err := s.services.Auth.ConfirmPassword(u.TenantID, u.ID, r.PostFormValue("password"))
-	if err != nil && !errors.Is(err, service.ErrLoginRateLimited) {
+	if errors.Is(err, service.ErrLoginRateLimited) {
+		http.Redirect(w, r, "/settings?err=passkey-ratelimited", http.StatusSeeOther)
+		return
+	}
+	if err != nil {
 		slog.Error("auth.passkey.reauth_failed", "user_id", u.ID, "err", err)
 		http.Error(w, "settings failed", http.StatusInternalServerError)
 		return
@@ -231,15 +249,6 @@ func (s *Server) confirmPassword(w http.ResponseWriter, u *service.User, passwor
 		return false
 	}
 	return true
-}
-
-// clearPasskeyRegCookie expires the enroll ceremony cookie.
-// in: writer. out: Set-Cookie.
-func (s *Server) clearPasskeyRegCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name: passkeyRegCookie, Value: "", Path: "/settings/passkeys", MaxAge: -1,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-	})
 }
 
 // writePasskeyError writes {"error": msg} with status.

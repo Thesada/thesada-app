@@ -18,6 +18,7 @@ import (
 )
 
 func TestAuditListFilters(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	audit := env.Services.Audit
 	ctx := context.Background()

@@ -34,6 +34,7 @@ func mustCreateUser(t *testing.T, auth *service.AuthService, tenantID, email str
 }
 
 func TestAuthService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	ctx := context.Background()

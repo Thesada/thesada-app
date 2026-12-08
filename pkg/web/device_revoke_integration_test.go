@@ -150,6 +150,7 @@ func stillPaired(t *testing.T, f revokeFixture) bool {
 }
 
 func TestOwnerRevoke_RefusalsLeaveTheDeviceUntouched(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	f := seedRevokeFixture(t, env)
 	s := &Server{cfg: env.Cfg, services: env.Services}
@@ -204,6 +205,7 @@ func TestOwnerRevoke_RefusalsLeaveTheDeviceUntouched(t *testing.T) {
 }
 
 func TestOwnerRevoke_ReopensEnrollmentAndDeliversCertClear(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -237,6 +239,7 @@ func TestOwnerRevoke_ReopensEnrollmentAndDeliversCertClear(t *testing.T) {
 }
 
 func TestOwnerRevoke_WithoutATopicSaysTheDeviceWasNotTold(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

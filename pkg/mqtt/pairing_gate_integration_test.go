@@ -21,6 +21,7 @@ import (
 )
 
 func TestBrokerPairingGate_SquattedIDKeepsOwnerIngest(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)

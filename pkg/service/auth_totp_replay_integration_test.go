@@ -18,6 +18,7 @@ import (
 // validity window is refused, on the challenge path and the direct API path,
 // and two parallel finishes of one challenge yield one session.
 func TestTOTP_CodeSignsInOnce(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	const tenant = "totp-replay"
@@ -85,6 +86,7 @@ func TestTOTP_CodeSignsInOnce(t *testing.T) {
 // ErrExpired, never an internal error. The test holds the row lock itself so
 // the interleaving is forced, not hoped for.
 func TestTOTP_LostRaceIsExpired(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	const tenant = "totp-race"

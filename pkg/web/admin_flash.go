@@ -56,6 +56,7 @@ var (
 	flashWaitlistConverted    = adminFlashOK("waitlist_converted", "Converted to an account.")
 	flashWaitlistDeleted      = adminFlashOK("waitlist_deleted", "Waitlist entry deleted.")
 	flashUserResetSent        = adminFlashOK("reset_sent", "Password reset mail sent.")
+	flashUserFactorsCleared   = adminFlashOK("second_factor_cleared", "Authenticator code and passkeys removed. The password stays.")
 
 	flashAdminUserCap         = adminFlashErr("user_cap", "This tenant is at its user cap.")
 	flashAdminDeviceCap       = adminFlashErr("device_cap", "That tenant is at its device cap.")
@@ -74,6 +75,7 @@ var (
 	flashAdminBulkRefused     = adminFlashErr("bulk_refused", "Some paired devices were refused because the fallback path is not usable. Tick accept serial recovery to delete them anyway.")
 	flashAdminBulkSealed      = adminFlashErr("bulk_sealed", "Some devices were deleted, but enrollment reset failed. Re-enrollment stays blocked.")
 	flashAdminBulkBoth        = adminFlashErr("bulk_refused_sealed", "Some paired devices were refused, and some deletes left enrollment sealed. Counts are in the log.")
+	flashAdminDeviceBusy      = adminFlashErr("device_busy", "A write to this device is running. Nothing was changed, try again when it ends.")
 	flashAdminRecoveryRefused = adminFlashErr("recovery_refused", "Refused. The fallback path is not usable. Tick accept serial recovery to continue anyway.")
 	flashPairCA               = adminFlashErr("ca_missing", "CA is not initialized.")
 	flashPairSign             = adminFlashErr("sign_failed", "Could not sign a certificate.")
@@ -81,6 +83,7 @@ var (
 	flashPairPushCert         = adminFlashErr("push_cert_failed", "The device did not accept the certificate.")
 	flashPairPushKey          = adminFlashErr("push_key_failed", "The device did not accept the key.")
 	flashPairPort             = adminFlashErr("port_failed", "Could not set the MQTT port on the device.")
+	flashPairBusy             = adminFlashErr("pair_busy", "A write to this device is running. Nothing was changed, try again when it ends.")
 	flashPairDynsec           = adminFlashErr("dynsec_failed", "Broker setup failed.")
 	flashPairActivate         = adminFlashErr("activate_failed", "The certificate was pushed but could not be marked active.")
 	flashPairRevokeFailed     = adminFlashErr("pair_revoke_failed", "Revoke failed.")

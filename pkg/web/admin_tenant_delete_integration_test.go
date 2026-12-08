@@ -156,6 +156,7 @@ func count(t *testing.T, f tdFixture, q string, args ...any) int {
 }
 
 func TestAdminTenantDelete_WalksDevicesThroughDeviceDelete(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	ctx := context.Background()
 
@@ -190,6 +191,7 @@ func TestAdminTenantDelete_WalksDevicesThroughDeviceDelete(t *testing.T) {
 }
 
 func TestAdminTenantDelete_RefusedDeviceKeepsTheTenant(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	ctx := context.Background()
 
@@ -213,6 +215,7 @@ func TestAdminTenantDelete_RefusedDeviceKeepsTheTenant(t *testing.T) {
 // The per-device alert cascades away with the row, so single and bulk delete
 // record a failed broker teardown on the device.delete audit row and say so.
 func TestAdminDeviceDelete_BrokerTeardownFailureOutlivesTheDevice(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		post func(f tdFixture) string
@@ -246,6 +249,7 @@ func TestAdminDeviceDelete_BrokerTeardownFailureOutlivesTheDevice(t *testing.T) 
 // Bulk delete answers with the job page before the cascade runs, and the
 // finished job lands on the device list with the outcome.
 func TestAdminBulkDelete_RunsAsAJob(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	loc := followJob(t, f, serveAsOperator(t, f, http.MethodPost, f.s.handleAdminDevicesBulk, "", "", url.Values{
 		"action": {"delete"}, "device_ids": {f.device.String()}, "accept_serial_recovery": {"true"}}))
@@ -259,6 +263,7 @@ func TestAdminBulkDelete_RunsAsAJob(t *testing.T) {
 
 // A selection of exactly bulkDeleteMax ids is accepted and runs as a job.
 func TestAdminBulkDelete_AcceptsTheCap(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	ids := []string{f.device.String()}
 	for len(ids) < bulkDeleteMax {
@@ -299,6 +304,7 @@ func runTenantDelete(t *testing.T, f tdFixture, slug string) *httptest.ResponseR
 // The users FK cascades, so a tenant that homes a super-admin is never deleted:
 // not the operator's own home while impersonating, not anyone else's.
 func TestAdminTenantDelete_KeepsSuperAdminTenants(t *testing.T) {
+	t.Parallel()
 	t.Run("own_home_while_impersonating", func(t *testing.T) {
 		f := seedTenantDelete(t)
 		sess, err := f.env.Services.Auth.ValidateSession(f.token)
@@ -366,6 +372,7 @@ func seedOtherClaim(t *testing.T, f tdFixture) string {
 // Every admin path that resets enrollment clears the acting device's rows and
 // keeps the claim another tenant holds on the same device_id.
 func TestAdminDelete_KeepsAnotherTenantsClaim(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		run  func(f tdFixture)
@@ -404,6 +411,7 @@ func TestAdminDelete_KeepsAnotherTenantsClaim(t *testing.T) {
 // A claim the reassign left on the old tenant is the device's own, sealed or
 // pending. Deleting or revoking the device in its new tenant clears it.
 func TestAdminDelete_ClearsClaimLeftByReassign(t *testing.T) {
+	t.Parallel()
 	paths := []struct {
 		name string
 		run  func(f tdFixture)
@@ -544,6 +552,7 @@ func tenantDevices(t *testing.T, f tdFixture) []service.Device {
 // A drain about to give up stops the device in progress before its DB delete:
 // the row stays, revoked, for a retry, and the stop audit row names it.
 func TestAdminDeleteJobs_ShutdownNearTheDeadlineStopsBeforeTheDBDelete(t *testing.T) {
+	t.Parallel()
 	for _, r := range shutdownRuns {
 		t.Run(r.name, func(t *testing.T) {
 			f := seedTenantDelete(t)
@@ -578,6 +587,7 @@ func TestAdminDeleteJobs_ShutdownNearTheDeadlineStopsBeforeTheDBDelete(t *testin
 // Shutdown with time left lets the device in progress finish: delete,
 // enrollment reset, tombstone and audit row. The next device is never started.
 func TestAdminDeleteJobs_ShutdownFinishesTheDeviceInProgress(t *testing.T) {
+	t.Parallel()
 	for _, r := range shutdownRuns {
 		t.Run(r.name, func(t *testing.T) {
 			f := seedTenantDelete(t)
@@ -614,6 +624,7 @@ func TestAdminDeleteJobs_ShutdownFinishesTheDeviceInProgress(t *testing.T) {
 // A device reassigned after the job read it is skipped: no cert clear, no
 // revoke, no delete in the tenant it moved to.
 func TestAdminDeleteJobs_SkipADeviceThatMovedTenant(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	snapshot := *deviceByID(t, f.env, f.device)
 	if _, err := f.env.Super.Exec(context.Background(),
@@ -639,6 +650,7 @@ func TestAdminDeleteJobs_SkipADeviceThatMovedTenant(t *testing.T) {
 // A moved device gets no MQTT command. The control run on the same broker
 // shows the fake device sees the sequence when the device did not move.
 func TestAdminDeleteJobs_MovedDeviceGetsNoMQTTCommands(t *testing.T) {
+	t.Parallel()
 	for _, moved := range []bool{true, false} {
 		t.Run(map[bool]string{true: "moved", false: "control"}[moved], func(t *testing.T) {
 			f := seedTenantDelete(t)
@@ -675,6 +687,7 @@ func TestAdminDeleteJobs_MovedDeviceGetsNoMQTTCommands(t *testing.T) {
 // A device whose row is gone gets its enrollment reset retried, unless its
 // tenant holds a row for the id again.
 func TestAdminDeleteJobs_GoneDeviceRetriesTheEnrollmentReset(t *testing.T) {
+	t.Parallel()
 	for _, recreated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "gone", true: "recreated"}[recreated], func(t *testing.T) {
 			f := seedTenantDelete(t)
@@ -705,6 +718,7 @@ func TestAdminDeleteJobs_GoneDeviceRetriesTheEnrollmentReset(t *testing.T) {
 
 // A device paired after the job read it meets the recovery gate it now needs.
 func TestAdminDeleteJobs_GateSeesAPairingMadeDuringTheJob(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	ctx := context.Background()
 	if _, err := f.env.Super.Exec(ctx, `UPDATE devices SET paired_at = NULL WHERE id = $1`, f.device); err != nil {
@@ -727,6 +741,7 @@ func TestAdminDeleteJobs_GateSeesAPairingMadeDuringTheJob(t *testing.T) {
 // Revoke and DeleteByID under a tenant that no longer owns the row fail
 // instead of reporting a delete that matched nothing.
 func TestDeviceWrites_ZeroRowsUnderAnotherTenantFail(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	ctx := context.Background()
 	if err := f.env.Services.Certificates.Revoke(ctx, tdHome, f.device); !errors.Is(err, service.ErrDeviceNotInTenant) {
@@ -743,6 +758,7 @@ func TestDeviceWrites_ZeroRowsUnderAnotherTenantFail(t *testing.T) {
 // A sealed enrollment is reported even when the tenant is kept: on the
 // device.delete row and in the flash.
 func TestAdminTenantDelete_KeptTenantStillReportsASealedDevice(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	seedSecondDevice(t, f)
 	ctx := context.Background()
@@ -801,6 +817,7 @@ func TestAdminTenantDelete_ReplacedTenantKeepsItsDevices(t *testing.T) {
 
 // A job canceled while another delete holds the device starts nothing.
 func TestAdminDeleteJobs_CanceledWhileWaitingForTheDeviceStartsNothing(t *testing.T) {
+	t.Parallel()
 	f := seedTenantDelete(t)
 	snapshot := *deviceByID(t, f.env, f.device)
 	release, err := f.s.deviceOwners.lock(context.Background(), snapshot.ID)

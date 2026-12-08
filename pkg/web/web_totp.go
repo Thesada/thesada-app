@@ -49,7 +49,7 @@ func (s *Server) continueLocalLogin(w http.ResponseWriter, r *http.Request, u *s
 		})
 	} else {
 		// An abandoned challenge's target must not ride this one.
-		s.clearTOTPCookie(w, loginReturnCookie, "/login")
+		clearCookie(w, loginReturnCookie, "/login", http.SameSiteLaxMode)
 	}
 	slog.Info("auth.totp.state_change",
 		"from", method, "to", "challenged",
@@ -119,10 +119,8 @@ func (s *Server) handleTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := s.clientIP(r)
 	if !s.services.Auth.AllowTOTPAttempt(ip) {
+		// No factor lookup: a capped caller gets no database work on the admin pool.
 		data := map[string]interface{}{"Error": "Too many attempts. Wait a few minutes and try again.", "HasTOTP": true}
-		if c, cerr := r.Cookie(totpPendingCookie); cerr == nil && c.Value != "" {
-			data = s.secondFactorData(c.Value, map[string]interface{}{"Error": data["Error"]})
-		}
 		s.renderStatus(w, r, http.StatusTooManyRequests, "login-totp.html", data)
 		return
 	}
@@ -138,16 +136,16 @@ func (s *Server) handleTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, service.ErrExpired) {
-			s.clearTOTPCookie(w, totpPendingCookie, "/login")
+			clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 			http.Redirect(w, r, "/login", http.StatusFound)
 			return
 		}
 		slog.Error("auth.totp.finish_failed", "err", err)
-		s.clearTOTPCookie(w, totpPendingCookie, "/login")
+		clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 		http.Error(w, "login failed", http.StatusInternalServerError)
 		return
 	}
-	s.clearTOTPCookie(w, totpPendingCookie, "/login")
+	clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 	slog.Info("auth.totp.state_change",
 		"from", "challenged", "to", "passed",
 		"user_id", u.ID, "tenant", u.TenantID, "method", method)
@@ -218,7 +216,7 @@ func (s *Server) handleTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save authenticator", http.StatusInternalServerError)
 		return
 	}
-	s.clearTOTPCookie(w, totpSetupCookie, "/settings")
+	clearCookie(w, totpSetupCookie, "/settings", http.SameSiteLaxMode)
 	slog.Info("auth.totp.state_change",
 		"from", "pending", "to", "on",
 		"user_id", u.ID, "tenant", u.TenantID)
@@ -283,12 +281,12 @@ func (s *Server) localAccount(w http.ResponseWriter, u *service.User) bool {
 	return true
 }
 
-// clearTOTPCookie expires one TOTP cookie on path.
-// in: writer, cookie name, path. out: Set-Cookie.
-func (s *Server) clearTOTPCookie(w http.ResponseWriter, name, path string) {
+// clearCookie expires a cookie set with the same name, path and SameSite.
+// in: writer, name, path, SameSite. out: Set-Cookie.
+func clearCookie(w http.ResponseWriter, name, path string, sameSite http.SameSite) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: "", Path: path, MaxAge: -1,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, Secure: true, SameSite: sameSite,
 	})
 }
 
@@ -299,7 +297,7 @@ func (s *Server) takeLoginReturn(w http.ResponseWriter, r *http.Request) string 
 	if err != nil || c.Value == "" {
 		return "/devices"
 	}
-	s.clearTOTPCookie(w, loginReturnCookie, "/login")
+	clearCookie(w, loginReturnCookie, "/login", http.SameSiteLaxMode)
 	rt, err := url.QueryUnescape(c.Value)
 	if err != nil {
 		return "/devices"

@@ -162,7 +162,7 @@ func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 		logPairStateChange(device, "paired", "revoked", me.Email, "owner_revoke")
 	}
 
-	sent := ownerCertClear(s, device)
+	sent := ownerCertClear(ctx, s, device)
 	s.teardownDeviceDynsec(ctx, device, "owner_revoke")
 
 	if !sent {
@@ -174,14 +174,17 @@ func (s *Server) handleDeviceRevoke(w http.ResponseWriter, r *http.Request) {
 
 // ownerCertClear publishes cert.clear alone: it drops the session, so nothing
 // after it arrives. QoS 0, so true means sent, not received.
-// in: server, device. out: published.
-func ownerCertClear(s *Server, device *service.Device) bool {
+// in: ctx, server, device. out: published.
+func ownerCertClear(ctx context.Context, s *Server, device *service.Device) bool {
 	if device.MQTTTopicPrefix == nil || *device.MQTTTopicPrefix == "" {
 		slog.Warn("device.revoke.cert_clear_skipped", "device", device.ID, "reason", "no_topic_prefix")
 		return false
 	}
 	topic := mqtt.CLICommandTopic(*device.MQTTTopicPrefix, "cert.clear")
-	if err := s.mqtt.PublishRaw(topic, []byte("{}"), 0, false); err != nil {
+	sendCtx, sendCancel := context.WithTimeout(ctx, cliSendTimeout)
+	err := s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), *device.MQTTTopicPrefix, "cert.clear", "")
+	sendCancel()
+	if err != nil {
 		slog.Warn("device.revoke.cert_clear_failed", "device", device.ID, "topic", topic, "err", err)
 		return false
 	}
