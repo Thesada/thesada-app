@@ -22,6 +22,7 @@ const claimScan = "/devices/claim?device_id=thesada-0123456789ab&code=12345678"
 // lands back on the prefilled form after password and TOTP login.
 // in: t. out: none.
 func TestLoginReturn_ClaimScanSurvivesLogin(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "login-return"
@@ -75,6 +76,7 @@ func TestLoginReturn_ClaimScanSurvivesLogin(t *testing.T) {
 // return target is dropped from the form and never used as the redirect.
 // in: t. out: none.
 func TestLoginReturn_RefusesOffSiteTarget(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "login-return-evil"
@@ -97,6 +99,7 @@ func TestLoginReturn_RefusesOffSiteTarget(t *testing.T) {
 // challenge without rt expires the target an abandoned claim challenge left.
 // in: t. out: none.
 func TestLoginReturn_AbandonedChallengeTargetIsDropped(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "login-return-stale"

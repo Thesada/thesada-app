@@ -54,7 +54,7 @@ Assume broker credentials and/or the dynsec store are untrusted.
 1. Symptom: the app cannot connect or a background job (continuous aggregate refresh) fails on a role error.
 2. Check which pool is affected - App / Admin(BYPASSRLS) / MQTT are separate roles (`cmd/thesada-app/main.go:44`).
 3. Known gotcha: a continuous-aggregate owner role needs `rolcanlogin`; if a role was created `NOLOGIN`, refreshes fail. Grant login on that role. *(Exact SQL: verify against the deploy before running.)*
-4. If migrations are stuck: `thesada-app migrate` on the host. See [Migrations](#migrations) for the role grant they need.
+4. If migrations are stuck: `thesada-app migrate` on the host. See [Migrations](#migrations) for the roles they need.
 5. Restore path (if the DB itself is lost): TimescaleDB restores must be **version-matched** to the dump.
 
 ## Self-host upgrade
@@ -64,7 +64,7 @@ Assume broker credentials and/or the dynsec store are untrusted.
 1. Docker Compose 2.17 or newer is required (`up --wait`). The script stops on an older one.
 2. Rerunning it on a live stack recreates the database container when the image changed. The app loses its database for that restart, and the ALTER takes catalog locks against live sessions. Run it in a quiet window.
 3. Rolling the image back to an older timescaledb than the volume holds fails the ALTER, and the script stops before the migrations. The database container already runs the older image by then, so the stack is not as it was. Put the newer timescaledb image back in the compose file and rerun the script, or restore the database from a backup made before the upgrade.
-4. Update devices to firmware 1.4.5 or later before the app rollout. The app refuses file saves and rule pushes to older or unknown firmware with a 409 naming 1.4.5, and drift pulls skip it with `drift pull skipped, firmware below the supported floor` in the log.
+4. Update devices to firmware 26.06.1 or later, the first CalVer release, before the app rollout. The floor in code is 1.4.5, so 1.4.5 to 1.5.0 pass too. The app refuses file saves and rule pushes to older or unknown firmware with a 409 naming 1.4.5, and drift pulls skip it with `drift pull skipped, firmware below the supported floor` in the log.
 5. The release PR runs `make release-pin RELEASE=<version>`, so the compose file in a release tag runs that release. `go test ./deploy/` fails when the pin is older than the newest tag. The release workflow runs the same check (`make pin-check`, all tags fetched) on the tagged commit and also requires the pin to equal the tag being cut. A tag build without that tag name fails, and so does one without `docs/release-notes/<version>.md`. The image, notes and binary jobs wait for it.
 6. Releases are CalVer only (`YY.MM.N`, no `v`). The release workflow fires on CalVer-shaped tags, and its pin job fails on any tag that is not `YY.MM.N`.
 7. The release PR adds `docs/release-notes/<version>.md` with what an operator must do before upgrading (`go test ./deploy/` fails without it for the pinned version). The release body is that file, then the notes GitHub generates from the merged PRs.
@@ -80,7 +80,7 @@ time: sign-in, ingest, alert delivery, or the app does not come up. A failed
 |---|---|
 | 1. Find the previous image | Production: the deploy role's image pin before the release bump, the multi-arch index digest (its git history). Self-host: the previous `ghcr.io/thesada/thesada-app:<version>` in `deploy/docker-compose.yml` |
 | 2. Pin it back | Production: revert the pin bump and run the app deploy. Self-host: set the old tag in compose and run `docker compose up -d app` |
-| 3. Migrations | Nothing to undo, no down SQL. The old binary's `migrate` skips every version it knows and leaves newer rows alone (`applied_now` 0). Do not run the `Rollback:` SQL in the migration headers: it drops data the next roll forward needs |
+| 3. Migrations | No down SQL. The old binary's `migrate` skips every version it knows and leaves newer rows alone (`applied_now` 0). Back to a release without 0051: run the SQL in [Back past 0051](#back-past-0051) before step 2. Do not run the `Rollback:` SQL in the migration headers: it drops data the next roll forward needs |
 | 4. Database image | Leave it. `ALTER EXTENSION timescaledb UPDATE` cannot go back, an older timescaledb image fails on a volume the newer one updated |
 | 5. Verify | `/api/v1/version` names the old release, `/api/v1/readyz` is ok, devices show new `last_seen_at`, one test alert arrives |
 
@@ -98,6 +98,8 @@ prefix the old binary also runs on. Both were checked with an upgrade test on
 | 0045, 0046 trend rules | Not evaluated. No trend alerts, open trend alerts stay open until the new release runs again |
 | 0048 open networks, config staleness | The open WiFi markers moved out of the secret store are not seen, device reads are not checked for staleness. How a 26.11.4 config save treats an open network after the move: not verified |
 | 0049 `rekeyed` | Rows 26.11.4 writes take the default `false`, right for every write it makes |
+| 0050 second-factor indexes, grant | Indexes only and one revoked grant 26.11.4 never used. Expired ceremonies and challenges are not pruned while it runs |
+| 0051 migrate role | The runtime role keeps DML on every table it used, so an older binary serves as `thesada_app`. Its `migrate` does not: see [Back past 0051](#back-past-0051) |
 
 Back on the new release later: a subscription 26.11.4 created has no
 `channel_id` and does not deliver. List them with `SELECT id, user_id, channel
@@ -112,6 +114,35 @@ restores into the same timescaledb version it came from (see
 [DB role lockout](#db-role-lockout), step 5). The restore steps belong to the
 deploy's backup procedure and are not repeated here.
 
+### Back past 0051
+
+A release without 0051 (26.11.6 and older) does not read
+`THESADA_DATABASE_URL_MIGRATE`, so its `migrate` runs as `thesada_app`. After
+the split that role has no CREATE on `public`, and `migrate` stops at
+`CREATE TABLE IF NOT EXISTS schema_migrations`. The rollback deploy stops there
+with the new release still serving. Where `thesada_app` is a superuser (the
+self-host compose), 0051 skipped and none of this applies.
+
+Run this as a superuser, connected to the `thesada_app` database
+(`REASSIGN OWNED` changes only the connected database), before you pin the
+old image:
+
+```sql
+BEGIN;
+REASSIGN OWNED BY thesada_app_migrate TO thesada_app;
+GRANT thesada_app_admin TO thesada_app;
+GRANT ALL ON SCHEMA public TO thesada_app;
+ALTER DATABASE thesada_app OWNER TO thesada_app;
+ALTER SCHEMA public OWNER TO thesada_app;
+DELETE FROM schema_migrations WHERE version = '0051_migrate_role';
+COMMIT;
+```
+
+The new release keeps serving on it. Without the `DELETE`, a later roll
+forward skips 0051 and `thesada_app` owns every table again. Roll forward with
+Migrations step 1 minus the `CREATE ROLE` line (the role still exists), then
+the deploy.
+
 ## One app instance
 
 Run one app container per database. Device write claims, request polls, rate
@@ -122,14 +153,30 @@ instance". Upgrade by stopping the old container before the new one starts.
 
 ## Migrations
 
-`thesada-app migrate` runs as `thesada_app`, the owner of every table. Tenant tables are `FORCE ROW LEVEL SECURITY`, so the owner sees no rows: a data step (`UPDATE` / `INSERT` / `DELETE`) on one switches to the BYPASSRLS role with `SET LOCAL ROLE thesada_app_admin`. Since 0040 that switch needs a membership grant.
+`thesada-app migrate` runs as the migrate role `thesada_app_migrate` (`THESADA_DATABASE_URL_MIGRATE`, defaults to `THESADA_DATABASE_URL`). It owns the database, the schema and every table, and is a member of `thesada_app` and `thesada_app_admin`. The runtime role `thesada_app` owns nothing, holds DML grants only, and is not a member of `thesada_app_admin`, so a `REVOKE ... FROM thesada_app` holds. Tenant tables are `FORCE ROW LEVEL SECURITY`, so the owner sees no rows: a data step (`UPDATE` / `INSERT` / `DELETE`) on one switches to the BYPASSRLS role with `SET LOCAL ROLE thesada_app_admin`.
 
-1. Once per database, as a superuser, before the first migrate that includes 0040 or later:
-   `GRANT thesada_app_admin TO thesada_app;`
-2. Check it: `SELECT pg_has_role('thesada_app', 'thesada_app_admin', 'MEMBER');` returns `t`.
-3. Without it, 0040 and 0041 fail with `permission denied to set role "thesada_app_admin"` and the deploy stops with the old binary still serving. Grant, then rerun `thesada-app migrate`.
-4. An `UPDATE` or `DELETE` without the switch does not fail, it changes 0 rows. An `INSERT` without it fails the RLS `WITH CHECK` policy, which stops the migration with an error. `go test ./migrations/` refuses either (`TestMigrations_RLSDataStepsSetRole`).
-5. A migration that creates a table and then writes it as `thesada_app_admin` grants that table to `thesada_app_admin` explicitly (0038, 0043). The default privileges from 0001 cover only tables `thesada_app` creates, so under a superuser migrator (`pkg/db` RLS test, a hand-run `psql`) the data step fails with `permission denied for table`.
+| Role | Owns | Member of | Used by |
+|---|---|---|---|
+| `thesada_app_migrate` | database, `public`, tables, sequences | `thesada_app`, `thesada_app_admin` | `thesada-app migrate` |
+| `thesada_app` | nothing | nothing | App pool |
+| `thesada_app_admin` | the caggs | nothing | Admin pool, cagg refresh |
+
+1. Once per database, as a superuser, before the first migrate that includes 0051 (the split):
+   ```sql
+   CREATE ROLE thesada_app_migrate LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '<new>';
+   GRANT thesada_app, thesada_app_admin TO thesada_app_migrate;
+   ALTER DATABASE thesada_app OWNER TO thesada_app_migrate;
+   GRANT CONNECT ON DATABASE thesada_app TO thesada_app;
+   ALTER SCHEMA public OWNER TO thesada_app_migrate;
+   REVOKE ALL ON SCHEMA public FROM thesada_app;
+   GRANT USAGE ON SCHEMA public TO thesada_app;
+   REVOKE thesada_app_admin FROM thesada_app;
+   ```
+2. Check it: `SELECT pg_has_role('thesada_app', 'thesada_app_admin', 'MEMBER');` returns `f`, the same check for `thesada_app_migrate` returns `t`.
+3. 0051 moves every object `thesada_app` owns to the migrate role (`REASSIGN OWNED`, TimescaleDB chunks and jobs included), grants `thesada_app` and `thesada_app_admin` DML on every table, then restates every earlier `REVOKE`. It refuses to run as a non-superuser `thesada_app`, or while `thesada_app` is still a member of `thesada_app_admin`, and the deploy stops with the old binary serving. A superuser `thesada_app` (the self-host compose) skips it.
+4. A new migration that revokes from `thesada_app` needs nothing else: 0051's default privileges give it the table, the `REVOKE` takes it away. A `REVOKE` before 0051 must be restated in 0051 (`TestMigrations_RevokesRestatedByMigrateRole`).
+5. An `UPDATE` or `DELETE` without the role switch does not fail, it changes 0 rows. An `INSERT` without it fails the RLS `WITH CHECK` policy, which stops the migration with an error. `go test ./migrations/` refuses either (`TestMigrations_RLSDataStepsSetRole`).
+6. A migration that creates a table and then writes it as `thesada_app_admin` grants that table to `thesada_app_admin` explicitly (0038, 0043) when it predates 0051. Under a superuser migrator (`pkg/db` RLS test, a hand-run `psql`) the data step otherwise fails with `permission denied for table`.
 
 ## Magic-link mail broken
 

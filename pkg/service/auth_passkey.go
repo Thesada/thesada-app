@@ -37,6 +37,10 @@ var ErrPasskeysOff = errors.New("passkeys are not configured")
 // ErrPasskeyLimit means the account already holds maxPasskeysPerUser keys.
 var ErrPasskeyLimit = errors.New("passkey limit reached")
 
+// ErrNoCeremony means no ceremony of that kind is open for the token and user,
+// a double click or a finish without a begin. The challenge behind it stays.
+var ErrNoCeremony = errors.New("no passkey ceremony")
+
 // Passkey is one registered key as the settings page lists it.
 type Passkey struct {
 	ID         int64
@@ -119,16 +123,22 @@ func (s *AuthService) ListPasskeys(tenantID string, userID uuid.UUID) ([]Passkey
 	return out, nil
 }
 
-// HasPasskeys reports whether the user has at least one key. A lookup error is not "none".
+// HasPasskeys reports whether the user has at least one key. A lookup error is
+// not "none", and a user the tenant cannot see is ErrNotFound, like TOTPSecret.
 // in: tenant id, user id. out: has keys, error.
 func (s *AuthService) HasPasskeys(tenantID string, userID uuid.UUID) (bool, error) {
 	ctx := context.Background()
-	var has bool
+	var seen, has bool
 	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_passkeys WHERE user_id = $1)`, userID).Scan(&has)
+		return tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM users WHERE id = $1),
+			       EXISTS (SELECT 1 FROM user_passkeys WHERE user_id = $1)`, userID).Scan(&seen, &has)
 	})
 	if err != nil {
 		return false, fmt.Errorf("auth: has passkeys: %w", err)
+	}
+	if !seen {
+		return false, ErrNotFound
 	}
 	return has, nil
 }
@@ -241,7 +251,7 @@ func (s *AuthService) FinishPasskeyRegistration(tenantID string, u *User, token,
 		}
 		return err
 	})
-	if errors.Is(err, ErrBadCredentials) || errors.Is(err, ErrExpired) || errors.Is(err, ErrPasskeyLimit) {
+	if errors.Is(err, ErrBadCredentials) || errors.Is(err, ErrExpired) || errors.Is(err, ErrNoCeremony) || errors.Is(err, ErrPasskeyLimit) {
 		return err
 	}
 	if err != nil {
@@ -361,7 +371,8 @@ func (s *AuthService) FinishPasskeyLoginAny(challengeToken string, body []byte) 
 			return noteWrongTOTP(ctx, tx, hash[:])
 		}
 		if cred.Authenticator.CloneWarning {
-			slog.Warn("auth.passkey.counter_replayed", "user_id", u.ID, "sign_count", cred.Authenticator.SignCount)
+			slog.Warn("auth.passkey.counter_replayed", "user_id", u.ID,
+				"got", parsed.Response.AuthenticatorData.Counter, "stored", cred.Authenticator.SignCount)
 			rejected = true
 			return noteWrongTOTP(ctx, tx, hash[:])
 		}
@@ -390,7 +401,7 @@ func (s *AuthService) FinishPasskeyLoginAny(challengeToken string, body []byte) 
 	if rejected && err == nil {
 		return nil, "", ErrBadCredentials
 	}
-	if errors.Is(err, ErrExpired) || errors.Is(err, ErrBadCredentials) {
+	if errors.Is(err, ErrExpired) || errors.Is(err, ErrNoCeremony) || errors.Is(err, ErrBadCredentials) {
 		return nil, "", err
 	}
 	if err != nil {
@@ -425,7 +436,8 @@ func (s *AuthService) storeCeremony(ctx context.Context, tenantID string, userID
 }
 
 // takeCeremony deletes and returns a live ceremony, so each one is used once.
-// in: ctx, tx, token hash, user id, kind. out: session, error (ErrExpired when gone).
+// in: ctx, tx, token hash, user id, kind. out: session, error (ErrNoCeremony when
+// none matches, ErrExpired when it ran out).
 func takeCeremony(ctx context.Context, tx pgx.Tx, hash []byte, userID uuid.UUID, kind string) (*webauthn.SessionData, error) {
 	var raw []byte
 	var live bool
@@ -433,7 +445,10 @@ func takeCeremony(ctx context.Context, tx pgx.Tx, hash []byte, userID uuid.UUID,
 		DELETE FROM passkey_ceremonies
 		 WHERE token_hash = $1 AND user_id = $2 AND kind = $3
 		RETURNING session, expires_at > now()`, hash, userID, kind).Scan(&raw, &live)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !live) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNoCeremony
+	}
+	if err == nil && !live {
 		return nil, ErrExpired
 	}
 	if err != nil {
@@ -444,7 +459,7 @@ func takeCeremony(ctx context.Context, tx pgx.Tx, hash []byte, userID uuid.UUID,
 		return nil, err
 	}
 	if !bytes.Equal(session.UserID, userID[:]) {
-		return nil, ErrExpired
+		return nil, ErrNoCeremony
 	}
 	return &session, nil
 }
@@ -565,4 +580,111 @@ func (s *AuthService) PendingFactorsAny(challengeToken string) (bool, bool, erro
 		return false, false, fmt.Errorf("auth: pending factors: %w", err)
 	}
 	return totpOn, keys, nil
+}
+
+// ClearedFactors is what ClearSecondFactors removed.
+type ClearedFactors struct {
+	TOTP     bool
+	Passkeys int64
+}
+
+// ClearSecondFactors turns TOTP off and removes every key and open challenge of
+// one user, the operator path for a locked-out account. The password stays.
+// in: tenant id, user id. out: what was removed, error (ErrNotFound when the tenant cannot see the user).
+func (s *AuthService) ClearSecondFactors(tenantID string, userID uuid.UUID) (ClearedFactors, error) {
+	ctx := context.Background()
+	var out ClearedFactors
+	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			UPDATE users u SET totp_secret = NULL
+			  FROM (SELECT id, totp_secret FROM users WHERE id = $1 FOR UPDATE) old
+			 WHERE u.id = old.id
+			RETURNING COALESCE(old.totp_secret, '') <> ''`, userID).Scan(&out.TOTP)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM user_passkeys WHERE user_id = $1`, userID)
+		if err != nil {
+			return err
+		}
+		out.Passkeys = tag.RowsAffected()
+		if _, err := tx.Exec(ctx, `DELETE FROM passkey_ceremonies WHERE user_id = $1`, userID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM totp_challenges WHERE user_id = $1`, userID)
+		return err
+	})
+	if errors.Is(err, ErrNotFound) {
+		return ClearedFactors{}, err
+	}
+	if err != nil {
+		return ClearedFactors{}, fmt.Errorf("auth: clear second factors: %w", err)
+	}
+	return out, nil
+}
+
+// challengePruneInterval is how often StartChallengePruner sweeps.
+const challengePruneInterval = 15 * time.Minute
+
+// PruneSecondFactorChallenges deletes expired passkey ceremonies and second-factor
+// challenges. Rows a login gave up on are never taken, so nothing else removes them.
+// in: ctx. out: rows deleted, error.
+func (s *AuthService) PruneSecondFactorChallenges(ctx context.Context) (int64, error) {
+	var n int64
+	err := db.WithAdminAudit(ctx, s.pools.Admin, "auth.challenge_prune", func(tx pgx.Tx) error {
+		for _, q := range []string{
+			`DELETE FROM passkey_ceremonies WHERE expires_at < now()`,
+			`DELETE FROM totp_challenges WHERE expires_at < now()`,
+		} {
+			tag, err := tx.Exec(ctx, q)
+			if err != nil {
+				return err
+			}
+			n += tag.RowsAffected()
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("auth: prune challenges: %w", err)
+	}
+	return n, nil
+}
+
+// StartChallengePruner sweeps once now, then every interval until ctx ends.
+// in: ctx, interval (<= 0 is challengePruneInterval). out: done channel, closed on exit.
+func (s *AuthService) StartChallengePruner(ctx context.Context, interval time.Duration) <-chan struct{} {
+	if interval <= 0 {
+		interval = challengePruneInterval
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sweep := func() {
+			n, err := s.PruneSecondFactorChallenges(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Error("auth.challenge_prune_failed", "err", err)
+				}
+				return
+			}
+			if n > 0 {
+				slog.Info("auth.challenge_pruned", "rows_deleted", n)
+			}
+		}
+		sweep()
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				sweep()
+			}
+		}
+	}()
+	return done
 }

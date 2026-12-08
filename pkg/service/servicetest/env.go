@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ type Env struct {
 	// MQTTRole is the ingest role's pool. Not part of Pools because ingest is
 	// not routed through it; kept so its grants stay covered.
 	MQTTRole *db.Pool
+	// Migrate is the migrate role's pool, for tests that rerun one migration.
+	Migrate  *db.Pool
 	Services *service.Services
 	Cfg      *config.Config
 }
@@ -64,25 +67,22 @@ func migrateTemplate(t *testing.T, start func() (string, error)) (string, error)
 	if err := bootstrapProdRoles(ctx, super); err != nil {
 		return "", err
 	}
-	migrator, err := openAs(ctx, baseURL, "thesada_app")
+	migrator, err := openAs(ctx, baseURL, MigrateRole)
 	if err != nil {
 		return "", err
 	}
 	err = migrations.Apply(ctx, migrator)
 	migrator.Close()
 	if err != nil {
-		return "", fmt.Errorf("apply migrations as thesada_app: %w", err)
+		return "", fmt.Errorf("apply migrations as %s: %w", MigrateRole, err)
 	}
 
 	// 0013 created thesada_app_admin / thesada_app_mqtt as NOLOGIN. Grant LOGIN
-	// + password so the test can open pools as them, and give the app role
-	// explicit table access (the superuser owns the tables it created, so once
-	// RLS is on, thesada_app needs grants for non-owner access).
+	// + password so the test can open pools as them. No table grants: 0051 sets
+	// them, and a blanket grant would undo a migration's REVOKE.
 	if _, err := super.Exec(ctx, `
 		ALTER ROLE thesada_app_admin LOGIN PASSWORD '`+rolePassword+`';
-		ALTER ROLE thesada_app_mqtt  LOGIN PASSWORD '`+rolePassword+`';
-		GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES    IN SCHEMA public TO thesada_app;
-		GRANT USAGE,  SELECT, UPDATE         ON ALL SEQUENCES IN SCHEMA public TO thesada_app;`,
+		ALTER ROLE thesada_app_mqtt  LOGIN PASSWORD '`+rolePassword+`';`,
 	); err != nil {
 		return "", fmt.Errorf("finalize role logins + app grants: %w", err)
 	}
@@ -99,19 +99,35 @@ func migrateTemplate(t *testing.T, start func() (string, error)) (string, error)
 	return baseURL, nil
 }
 
-// cloneTemplate replaces dbName with a fresh copy of the template, with the
-// template's owner and database ACL (0001 grants CONNECT on dbName).
-// in: context, base URL. out: error.
-func cloneTemplate(ctx context.Context, baseURL string) error {
+// cloneSeq numbers the databases Start clones, so each Start gets its own.
+// cloneMu keeps one CREATE DATABASE from the template at a time.
+var (
+	cloneSeq atomic.Uint64
+	cloneMu  sync.Mutex
+)
+
+// cloneTemplate creates database name as a fresh copy of the template, with the
+// template's owner and database ACL (0001 grants CONNECT on dbName), and drops
+// it when t ends. in: testing.T, base URL, name. out: error.
+func cloneTemplate(t *testing.T, baseURL, name string) error {
+	ctx := context.Background()
 	admin, err := openDB(ctx, baseURL, "postgres")
 	if err != nil {
 		return err
 	}
 	defer admin.Close()
+	// Registered before the pools, so it runs after they close.
+	t.Cleanup(func() {
+		if admin, err := openDB(ctx, baseURL, "postgres"); err == nil {
+			_, _ = admin.Exec(ctx, `DROP DATABASE IF EXISTS `+name+` WITH (FORCE)`)
+			admin.Close()
+		}
+	})
+	cloneMu.Lock()
+	defer cloneMu.Unlock()
 	for _, q := range []string{
-		`DROP DATABASE IF EXISTS ` + dbName + ` WITH (FORCE)`,
-		`CREATE DATABASE ` + dbName + ` TEMPLATE ` + tmplName + ` OWNER thesada_app`,
-		`UPDATE pg_database SET datacl = (SELECT datacl FROM pg_database WHERE datname = '` + tmplName + `') WHERE datname = '` + dbName + `'`,
+		`CREATE DATABASE ` + name + ` TEMPLATE ` + tmplName + ` OWNER ` + MigrateRole,
+		`UPDATE pg_database SET datacl = (SELECT datacl FROM pg_database WHERE datname = '` + tmplName + `') WHERE datname = '` + name + `'`,
 	} {
 		if _, err := admin.Exec(ctx, q); err != nil {
 			return fmt.Errorf("clone template: %w", err)
@@ -135,19 +151,23 @@ func sharedOrOwn(t *testing.T) (string, error) {
 // Start gives the test a fully migrated database, opens the three role-scoped
 // pools, and builds a Services bundle against them. The container and the
 // migrations run once per test binary, once per Start without Ryuk. Each Start
-// gets a fresh copy of the migrated database under the same name. Tests using
-// Start must not run in parallel with each other.
+// gets its own fresh copy of the migrated database, so tests may run in parallel.
 //
 // in: testing.T. out: ready *Env. All resources are released via t.Cleanup.
 func Start(t *testing.T) *Env {
 	t.Helper()
 	ctx := context.Background()
 
-	baseURL, err := sharedOrOwn(t)
+	serverURL, err := sharedOrOwn(t)
 	if err != nil {
 		t.Fatalf("timescaledb: %v", err)
 	}
-	if err := cloneTemplate(ctx, baseURL); err != nil {
+	name := fmt.Sprintf("%s_%d", dbName, cloneSeq.Add(1))
+	if err := cloneTemplate(t, serverURL, name); err != nil {
+		t.Fatal(err)
+	}
+	baseURL, err := dbURL(serverURL, name)
+	if err != nil {
 		t.Fatal(err)
 	}
 	super, err := db.Open(ctx, baseURL)
@@ -158,7 +178,7 @@ func Start(t *testing.T) *Env {
 
 	// Opened but not wired into Pools: proves the ingest role exists and can
 	// log in with its grants intact, which is what routing will need.
-	var mqttPool *db.Pool
+	var mqttPool, migratePool *db.Pool
 	pools := db.Pools{}
 	for _, p := range []struct {
 		role string
@@ -167,6 +187,7 @@ func Start(t *testing.T) *Env {
 		{"thesada_app", &pools.App},
 		{"thesada_app_admin", &pools.Admin},
 		{"thesada_app_mqtt", &mqttPool},
+		{MigrateRole, &migratePool},
 	} {
 		dsn, err := roleURL(baseURL, p.role)
 		if err != nil {
@@ -206,6 +227,7 @@ func Start(t *testing.T) *Env {
 		Super:    super,
 		Pools:    pools,
 		MQTTRole: mqttPool,
+		Migrate:  migratePool,
 		Services: services,
 		Cfg:      cfg,
 	}

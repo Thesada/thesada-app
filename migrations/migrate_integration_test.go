@@ -25,7 +25,7 @@ func TestMigrations_FreshApplyThenIdempotent(t *testing.T) {
 	super, baseURL := servicetest.StartPostgres(t)
 	// Apply as the production migrate role: owner, NOBYPASSRLS, FORCE RLS on.
 	servicetest.BootstrapProdRoles(t, super)
-	migrator := servicetest.OpenAs(t, baseURL, "thesada_app")
+	migrator := servicetest.OpenAs(t, baseURL, servicetest.MigrateRole)
 
 	// Expected count = every *.sql on disk (gatedMigrations is empty, so none
 	// are skipped on a fresh DB).

@@ -32,6 +32,7 @@ import (
 //	for garbage, ErrExpired for a backdated row, the impersonation round-trip,
 //	and that a revoked token no longer validates.
 func TestAuthSessions(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	ctx := context.Background()

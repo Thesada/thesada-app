@@ -111,6 +111,7 @@ func makeDue(t *testing.T, env *servicetest.Env, alertID int64) {
 // subscription is the only one posted on the next attempt.
 // in: t. out: none.
 func TestDispatch_WebhookRetrySkipsTheDestinationThatSucceeded(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const tenant = "hook-retry"
@@ -189,6 +190,7 @@ func countHost(hosts []string, want string) int {
 }
 
 func TestDispatch_TenantScope(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	devicePk, alertID := seedAlert(t, env, "acme")
@@ -254,6 +256,7 @@ func TestDispatch_TenantScope(t *testing.T) {
 }
 
 func TestDispatch_FailedSendSchedulesRetry_ThenDeadLetters(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	devicePk, alertID := seedAlert(t, env, "acme")
@@ -293,6 +296,7 @@ func TestDispatch_FailedSendSchedulesRetry_ThenDeadLetters(t *testing.T) {
 }
 
 func TestSweep_RedeliversPendingAcrossTenants(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	pkA, alertA := seedAlert(t, env, "acme")
@@ -431,6 +435,7 @@ func seedTelegramSub(t *testing.T, env *servicetest.Env, tenant, devicePk, chatI
 }
 
 func TestDispatch_UnconfiguredSMTP_NeverMarksDelivered(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	devicePk, alertID := seedAlert(t, env, "acme")
@@ -453,6 +458,7 @@ func TestDispatch_UnconfiguredSMTP_NeverMarksDelivered(t *testing.T) {
 }
 
 func TestDispatch_PartialChannelFailure_RetriesOnlyFailedChannel(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	devicePk, alertID := seedAlert(t, env, "acme")
@@ -500,6 +506,7 @@ func TestDispatch_PartialChannelFailure_RetriesOnlyFailedChannel(t *testing.T) {
 // A shutdown that lands during the send must not lose the record of it, or
 // the next sweep sends the email again.
 func TestDispatch_ShutdownDuringSendStillRecordsTheOutcome(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	devicePk, alertID := seedAlert(t, env, "acme")
 	seedEmailSub(t, env, "acme", devicePk, "ops@example.com")
@@ -519,6 +526,7 @@ func TestDispatch_ShutdownDuringSendStillRecordsTheOutcome(t *testing.T) {
 // A user subscribed to the device and to all devices on one channel gets one
 // email. Two webhook destinations of one user stay two.
 func TestDispatch_OverlappingSubscriptionsSendOnce(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	devicePk, alertID := seedAlert(t, env, "acme")

@@ -28,6 +28,7 @@ import (
 const shellCanary = "PAYLOAD-CANARY-9d1"
 
 func TestAdminMqttShell(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

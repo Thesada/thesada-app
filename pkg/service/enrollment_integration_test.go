@@ -70,6 +70,7 @@ func announceAndVerify(t *testing.T, e *service.EnrollmentService, deviceID, pub
 // the claim writes both halves it is responsible for: the owner and the
 // topic prefix the broker ACL is built from.
 func TestEnrollmentHappyPath(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -120,6 +121,7 @@ func TestEnrollmentHappyPath(t *testing.T) {
 // proof. Rolled into the verify transaction it would be undone by the error,
 // handing the nonce back to grind signatures against.
 func TestEnrollmentFailedVerifyBurnsTheChallenge(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -205,6 +207,7 @@ func TestEnrollmentVerifyIgnoresARotatedToken(t *testing.T) {
 // owner. A claim with no user must fail rather than write a NULL that nothing
 // later fills in.
 func TestEnrollmentClaimIntoRequiresOwner(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 
@@ -228,6 +231,7 @@ func TestEnrollmentClaimIntoRequiresOwner(t *testing.T) {
 // and the real hardware could never enroll again. Rows keyed on
 // (device_id, pubkey_hex) put the squatter on its own inert row instead.
 func TestEnrollmentSquatterCannotLockOutDevice(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -314,6 +318,7 @@ func newDeviceKeysSorted(t *testing.T) (string, ed25519.PrivateKey, string, ed25
 // -<device_id> and handed the real hardware a certificate and private key for
 // somebody else's tenant.
 func TestEnrollmentSameTokenSquatterCannotTakeTheCert(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -388,6 +393,7 @@ func TestEnrollmentSameTokenSquatterCannotTakeTheCert(t *testing.T) {
 // meant. Refusing is the only honest answer: a success page for a row the user
 // did not mean is how the squatter's device ends up in their tenant.
 func TestEnrollmentAmbiguousClaimIsRefused(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -439,6 +445,7 @@ func TestEnrollmentAmbiguousClaimIsRefused(t *testing.T) {
 // The retry has to reach the same row: refusing it left the device claimed,
 // holding a certificate, with no broker client and no way back.
 func TestEnrollmentClaimRetryIsIdempotent(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -506,6 +513,7 @@ func TestEnrollmentClaimRetryIsIdempotent(t *testing.T) {
 // sealed id, an unknown id and a fresh one all hand back a challenge; the
 // sealed row reveals itself only at verify, to a caller that signed.
 func TestEnrollmentAnnounceIsNotAnOracle(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -558,6 +566,7 @@ func TestEnrollmentAnnounceIsNotAnOracle(t *testing.T) {
 // one row must not both succeed: the loser would find claimed_at already set
 // but a devices row in the winner's tenant.
 func TestEnrollmentFirstClaimWins(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -624,6 +633,7 @@ func TestEnrollmentFirstClaimWins(t *testing.T) {
 // so the hardware could never enroll again. The spec: "next POST starts a fresh
 // cycle".
 func TestEnrollmentResetStartsAFreshCycle(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -755,6 +765,7 @@ func seedLegacyBackedDevice(t *testing.T, env *servicetest.Env, tenant, deviceID
 // tenant only, so an admin delete in one tenant must not clear a claim another
 // tenant backs. Orphan claims, pending or sealed, go.
 func TestEnrollmentReset_KeepsAnotherTenantsClaim(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -800,6 +811,7 @@ func misconfiguredEnrollments(t *testing.T, env *servicetest.Env) *service.Enrol
 // TestEnrollmentReset_RLSPoolKeepsOrphans - under RLS every claim reads as an
 // orphan, so Reset clears only its own and unclaimed rows.
 func TestEnrollmentReset_RLSPoolKeepsOrphans(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	const deleting, left = "enroll-rls-deleting", "enroll-rls-left"
 	env.SeedTenant(t, deleting)
@@ -821,6 +833,7 @@ func TestEnrollmentReset_RLSPoolKeepsOrphans(t *testing.T) {
 // TestEnrollmentSweepOrphanClaims - a delete cut off after its device row went,
 // or a reassign, leaves a claim nothing backs. The boot sweep clears exactly those.
 func TestEnrollmentSweepOrphanClaims(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -856,6 +869,7 @@ func TestEnrollmentSweepOrphanClaims(t *testing.T) {
 // TestEnrollmentSweepOrphanClaims_RefusesAnRLSPool - a pool that does not
 // bypass RLS sees no device rows, so the sweep must refuse, not mass-delete.
 func TestEnrollmentSweepOrphanClaims_RefusesAnRLSPool(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	const live = "enroll-sweep-rls"
 	env.SeedTenant(t, live)
@@ -872,6 +886,7 @@ func TestEnrollmentSweepOrphanClaims_RefusesAnRLSPool(t *testing.T) {
 // TestEnrollmentSweepOrphanClaims_GivesUpOnAHeldLock - boot must not wait on a
 // lock some other session holds.
 func TestEnrollmentSweepOrphanClaims_GivesUpOnAHeldLock(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const gone = "enroll-sweep-lock"
@@ -897,6 +912,7 @@ func TestEnrollmentSweepOrphanClaims_GivesUpOnAHeldLock(t *testing.T) {
 // TestEnrollmentClaimedTenants_ListsOnlyTenantsThatClaimed - the owner-revoke
 // gate reads this to know whether the unit moved to another tenant.
 func TestEnrollmentClaimedTenants_ListsOnlyTenantsThatClaimed(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -928,6 +944,7 @@ func TestEnrollmentClaimedTenants_ListsOnlyTenantsThatClaimed(t *testing.T) {
 // TestEnrollmentResetForTenant_RefusesAnotherTenantsClaim - owner revoke clears
 // rows from inside one tenant; a claim held by any other tenant must survive.
 func TestEnrollmentResetForTenant_RefusesAnotherTenantsClaim(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -973,6 +990,7 @@ func TestEnrollmentResetForTenant_RefusesAnotherTenantsClaim(t *testing.T) {
 // thing in the schema any caller on the internet can create. They have to age
 // out on their own; a claimed row is the record of a real device and stays.
 func TestEnrollmentPrune(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()
@@ -1035,6 +1053,7 @@ func TestEnrollmentPrune(t *testing.T) {
 
 // TestEnrollmentClaimLock covers the ten-guess cap, who may clear it, and a verified_at tie.
 func TestEnrollmentClaimLock(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	enroll := env.Services.Enrollments
 	ctx := context.Background()

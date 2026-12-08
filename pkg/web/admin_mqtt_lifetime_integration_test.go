@@ -68,6 +68,7 @@ func startAdminMqttShell(t *testing.T, home string) *adminMqttShell {
 // The admin MQTT shell ends with ws.ReauthCloseCode after ws.MaxLifetime, and
 // the reconnect re-checks super-admin, so a demoted admin loses the shell.
 func TestAdminMqttShell_EndsAtMaxLifetime(t *testing.T) {
+	t.Parallel()
 	old := ws.MaxLifetime
 	ws.MaxLifetime = 500 * time.Millisecond
 	t.Cleanup(func() { ws.MaxLifetime = old })
@@ -106,6 +107,7 @@ func TestAdminMqttShell_EndsAtMaxLifetime(t *testing.T) {
 // a reader blocked on a full outbound queue must still return, so the
 // handler's deferred tap cleanup runs.
 func TestAdminMqttShell_WriterExitReleasesReader(t *testing.T) {
+	t.Parallel()
 	sh := startAdminMqttShell(t, "stall-home")
 	c, err := sh.dial()
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 // and that a live sighting clears only that tenant's row.
 // in: t. out: none.
 func TestAbsenceSweep_OneWarnPerStretchAndClearOnSight(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	env.SeedTenant(t, "abs-a")

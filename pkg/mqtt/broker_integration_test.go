@@ -76,6 +76,7 @@ func sha256Hex(s string) string {
 // the device-reported config hash -> CLI pull through the real broker ->
 // snapshot row, plus script discovery of an untracked .lua.
 func TestBrokerHandleInfo_DriftPullChain(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)
@@ -155,6 +156,7 @@ func TestBrokerHandleInfo_DriftPullChain(t *testing.T) {
 // config.dump route, the chunked script route, and the two guards
 // (sha mismatch, invalid config shape) that must refuse to persist.
 func TestBrokerPullAndSnapshot(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)
@@ -261,6 +263,7 @@ func TestBrokerPullAndSnapshot(t *testing.T) {
 // lines resolve under /scripts/, non-lua entries are skipped, and files with
 // an existing snapshot are not re-pulled.
 func TestBrokerDiscoverScripts(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)
@@ -308,6 +311,7 @@ func TestBrokerDiscoverScripts(t *testing.T) {
 
 // A masked dump of an unchanged config is in sync: the next info pulls nothing.
 func TestBrokerHandleInfo_MaskedDumpIsInSync(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)

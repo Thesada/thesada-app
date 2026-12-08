@@ -6,7 +6,7 @@ what it explicitly does not. The one-paragraph summary lives in
 the honest residual column is the point - a control with an empty residual is
 either perfect or under-examined.
 
-Dated 2026-07-11. Bump on every edit; revisit when the architecture changes.
+Dated 2026-11-27. Bump on every edit, revisit when the architecture changes.
 Load-bearing enforcement rules are in [`invariants.md`](invariants.md); the
 at-rest crypto detail is in [`security.md`](security.md); failure-and-recovery
 paths are in [`failure-modes/`](failure-modes/).
@@ -103,7 +103,7 @@ network MITM, **device** = malicious/compromised device.
 
 | Attacker | Vector | Control | Known residual |
 |---|---|---|---|
-| tenant / backup-leak | Read or relocate another tenant's secret ciphertext | RLS `FORCE` on `device_config_secrets` + per-tenant DEK; AAD binds every value to tenant/device/field so a relocated blob fails GCM open; tenant delete crypto-shreds the DEK | Root KEK sits in process memory after boot. Legacy pre-backfill `device_file_history` rows may still hold plaintext (backfill does not purge them). |
+| tenant / backup-leak | Read or relocate another tenant's secret ciphertext | RLS `FORCE` on `device_config_secrets` + per-tenant DEK. AAD binds every value to tenant/device/field so a relocated blob fails GCM open. Tenant delete crypto-shreds the DEK | Root KEK sits in process memory after boot. Legacy `device_file_history` rows hold plaintext until `reblank-configs` runs. |
 | stolen | Read back a stored secret value | **Write-only contract**: no read-back route; `Reveal` decrypts server-side only for pair/provision and is unwired from any handler | Enforced by convention + review, not a compile-time guard; a future handler returning `Reveal` output breaks it silently. A super-admin can still push secrets to device NVS cross-tenant. |
 
 ### Alert delivery integrity

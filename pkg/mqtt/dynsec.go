@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -86,30 +87,13 @@ func (c *Client) sendDynsec(ctx context.Context, cmd dynsecCommand) (json.RawMes
 		return nil, errors.New("mqtt client not connected")
 	}
 	cmd.CorrelationData = fmt.Sprintf("thesada-app-%d", dynsecSeq.Add(1))
-
-	// Every caller shares the response topic, so the sink keeps only the item
-	// answering this command. Foreign replies never take the one slot.
-	ch := make(chan dynsecResponseItem, 1)
-	cancel, err := c.RegisterTap(dynsecResponseTopic, func(_ string, p []byte, _ bool, _ byte) {
-		var env dynsecResponseEnvelope
-		if json.Unmarshal(p, &env) != nil {
-			return
-		}
-		for _, r := range env.Responses {
-			if r.CorrelationData != cmd.CorrelationData {
-				continue
-			}
-			select {
-			case ch <- r:
-			default:
-			}
-			return
-		}
-	})
-	if err != nil {
+	if err := c.dynsecResponses(); err != nil {
 		return nil, fmt.Errorf("register dynsec tap: %w", err)
 	}
-	defer cancel()
+	// Buffered by one: the dispatcher never blocks, a second reply is dropped.
+	ch := make(chan dynsecResponseItem, 1)
+	c.dynsecWaiters.Store(cmd.CorrelationData, ch)
+	defer c.dynsecWaiters.Delete(cmd.CorrelationData)
 
 	payload, err := json.Marshal(dynsecEnvelope{Commands: []dynsecCommand{cmd}})
 	if err != nil {
@@ -127,6 +111,36 @@ func (c *Client) sendDynsec(ctx context.Context, cmd dynsecCommand) (json.RawMes
 		return r.Data, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// dynsecResponses registers the one response tap on first use. It lives as
+// long as the client. in: none. out: the registration error, every time.
+func (c *Client) dynsecResponses() error {
+	c.dynsecOnce.Do(func() {
+		_, c.dynsecTapErr = c.RegisterTap(dynsecResponseTopic, c.dispatchDynsec)
+	})
+	return c.dynsecTapErr
+}
+
+// dispatchDynsec parses one response frame and hands each item to its waiter.
+// json.RawMessage copies, so Data does not alias the paho payload.
+// in: tap sink arguments. out: none.
+func (c *Client) dispatchDynsec(_ string, p []byte, _ bool, _ byte) {
+	var env dynsecResponseEnvelope
+	if err := json.Unmarshal(p, &env); err != nil {
+		slog.Debug("mqtt.dynsec.response_unparsed", "bytes", len(p), "err", err)
+		return
+	}
+	for _, r := range env.Responses {
+		v, ok := c.dynsecWaiters.Load(r.CorrelationData)
+		if !ok {
+			continue
+		}
+		select {
+		case v.(chan dynsecResponseItem) <- r:
+		default:
+		}
 	}
 }
 
@@ -156,10 +170,6 @@ func (c *Client) CreateDynsecRole(ctx context.Context, name string, acls []Dynse
 	return err
 }
 
-// DeleteDynsecRole removes a role. Safe to call on a role that does not
-// exist - caller should inspect the returned error via
-// IsDynsecAlreadyExists-style matching if needed.
-// in: ctx, role name. out: error.
 // SetDynsecRoleACLs replaces an existing role's ACL list (modifyRole with
 // acls replaces, not merges; checked against mosquitto 2.1.2).
 // in: ctx, role name, full ACL list (must be non-empty). out: error.
@@ -172,6 +182,10 @@ func (c *Client) SetDynsecRoleACLs(ctx context.Context, name string, acls []Dyns
 	return err
 }
 
+// DeleteDynsecRole removes a role. Safe to call on a role that does not
+// exist - caller should inspect the returned error via
+// IsDynsecAlreadyExists-style matching if needed.
+// in: ctx, role name. out: error.
 func (c *Client) DeleteDynsecRole(ctx context.Context, name string) error {
 	_, err := c.sendDynsec(ctx, dynsecCommand{
 		Command:  "deleteRole",

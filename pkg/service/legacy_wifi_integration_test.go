@@ -529,6 +529,7 @@ func TestLegacyWifi(t *testing.T) {
 // TestLegacyWifiSweep: migrate-legacy-wifi re-keys from the stored snapshot, keeps a per-SSID
 // row over the bare one, leaves a device without a snapshot inert, and is idempotent.
 func TestLegacyWifiSweep(t *testing.T) {
+	t.Parallel()
 	l := newLegacyEnv(t)
 	ctx := context.Background()
 	snapshot := func(pk uuid.UUID) {

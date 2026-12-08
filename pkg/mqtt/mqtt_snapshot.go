@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -238,15 +237,14 @@ func (c *Client) pullAndSnapshot(tenant string, devicePk uuid.UUID, topicPrefix,
 		}
 	}
 
-	if !validSnapshotContent(path, content) {
-		slog.Warn("drift pull content failed validation - not stored",
-			"path", path, "bytes", len(content),
-			"head", truncForLog(content, 80))
-		return
-	}
-
 	h := sha256.Sum256([]byte(content))
 	hashHex := hex.EncodeToString(h[:])
+
+	if !validSnapshotContent(path, content) {
+		slog.Warn("drift pull content failed validation - not stored",
+			"path", path, "bytes", len(content), "sha256", hashHex)
+		return
+	}
 
 	if expectedSha != "" && hashHex != expectedSha {
 		if path != "config.json" || !service.HasMaskMarker(content) {
@@ -310,21 +308,4 @@ func validSnapshotContent(path, content string) bool {
 	// Unknown path shape - default to permissive so future file types do
 	// not silently get dropped without a code update.
 	return true
-}
-
-// truncForLog returns at most n bytes of s for slog values. Avoids
-// blowing up structured logs when a 10 KB Lua file fails validation.
-// in: s, n. out: truncated string.
-func truncForLog(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	if n <= 0 {
-		return "..."
-	}
-	// Truncate on a rune boundary so multi-byte UTF-8 is never split.
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "..."
 }

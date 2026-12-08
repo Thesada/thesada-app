@@ -23,6 +23,7 @@ import (
 	"thesada.app/app/pkg/config"
 	"thesada.app/app/pkg/db"
 	"thesada.app/app/pkg/mailer"
+	"thesada.app/app/pkg/service"
 )
 
 // alertEmailHTML is the auto-escaped MIME/HTML body for alert notifications.
@@ -466,7 +467,7 @@ func (n *Notifier) loadRecipients(ctx context.Context, tx pgx.Tx, alertID int64)
 	const query = `
 		SELECT DISTINCT ON (c.id)
 		       s.id::text, s.user_id::text, c.kind,
-		       CASE WHEN c.follows_account THEN u.email::text ELSE c.target END
+		       ` + service.ChannelTargetSQL + `
 		FROM device_alerts a
 		JOIN alert_subscriptions s
 		  ON (s.device_pk = a.device_pk OR s.device_pk IS NULL)

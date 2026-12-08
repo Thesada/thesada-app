@@ -82,6 +82,12 @@ var gatedMigrations = map[string]string{}
 //
 // in: ctx, pgx pool. out: error on any failure.
 func Apply(ctx context.Context, pool *pgxpool.Pool) error {
+	return apply(ctx, pool, "")
+}
+
+// apply is Apply that stops after version through. An empty through runs every file.
+// in: ctx, pool, last version to run. out: error.
+func apply(ctx context.Context, pool *pgxpool.Pool, through string) error {
 	if _, err := pool.Exec(ctx, trackingTableDDL); err != nil {
 		return fmt.Errorf("ensure schema_migrations: %w", err)
 	}
@@ -118,6 +124,9 @@ func Apply(ctx context.Context, pool *pgxpool.Pool) error {
 	var ran int
 	for _, name := range files {
 		version := strings.TrimSuffix(name, ".sql")
+		if through != "" && version > through {
+			break
+		}
 		if _, ok := applied[version]; ok {
 			continue
 		}

@@ -7,11 +7,15 @@ GO ?= go
 TAILWIND ?= ./tools/tailwindcss
 TAILWIND_VERSION ?= v4.2.2
 NODE_VERSION ?= v24.22.1
+# The firmware's Lua (ESP-Arduino-Lua), so the rules-script test runs what the boards run.
+LUA_VERSION ?= 5.3.6
+LUA_SHA256 ?= fc5fd69bb8736323f026672b1b7235da613d7177e72558893a0bdcd320466d60
 BIN := bin/thesada-app
 
-# A node-cli download wins over a system node. The harness gets the path
+# node-cli and lua-cli builds win over the system ones. The harness gets the path
 # itself, since a PATH entry breaks when the checkout path holds a colon.
 export THESADA_NODE := $(CURDIR)/tools/node/bin/node
+export THESADA_LUA := $(CURDIR)/tools/lua/bin/lua
 
 # Detect host OS/arch for the tailwind standalone CLI download URL.
 # The release asset is named macos, not darwin.
@@ -23,6 +27,8 @@ NODE_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 NODE_URL := https://nodejs.org/dist/$(NODE_VERSION)/node-$(NODE_VERSION)-$(NODE_OS)-$(TAILWIND_ARCH).tar.gz
 # nodejs.org ships glibc builds only, a musl host (Alpine) keeps its system node.
 NODE_MUSL := $(shell ldd --version 2>&1 | grep -qi musl && echo 1)
+LUA_URL := https://www.lua.org/ftp/lua-$(LUA_VERSION).tar.gz
+SHA256SUM := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo shasum -a 256)
 
 # Security scanner versions. Pinned so a transient upstream change cannot
 # fail a CI run silently (e.g. gosec moved a default rule, govulncheck
@@ -53,7 +59,7 @@ help: ## Show this help
 ##@ Setup
 
 .PHONY: setup
-setup: tailwind-cli node-cli ## Modules plus the pinned Tailwind CLI and Node, enough for a clean clone to build and test
+setup: tailwind-cli node-cli lua-cli ## Modules plus the pinned Tailwind CLI, Node and Lua, enough for a clean clone to build and test
 	$(GO) mod download
 
 .PHONY: tailwind-cli
@@ -74,6 +80,20 @@ node-cli: ## Download the pinned Node into tools/node for the inline-script test
 		rm -rf tools/node.tmp && mkdir -p tools/node.tmp && \
 		curl -fsSL $(NODE_URL) | tar -xz --strip-components=1 -C tools/node.tmp && \
 		rm -rf tools/node && mv tools/node.tmp tools/node; \
+	fi
+
+.PHONY: lua-cli
+lua-cli: ## Build the pinned Lua into tools/lua for the rules-script test when it is missing or another version (needs a C compiler)
+	@if [ "$$(tools/lua/bin/lua -v 2>/dev/null | awk '{ print $$2 }')" != "$(LUA_VERSION)" ]; then \
+		echo "building lua $(LUA_VERSION) from $(LUA_URL)"; \
+		rm -rf tools/lua.tmp && mkdir -p tools/lua.tmp/src tools/lua.tmp/bin && \
+		curl -fsSL -o tools/lua.tmp/lua.tar.gz $(LUA_URL) && \
+		echo "$(LUA_SHA256)  tools/lua.tmp/lua.tar.gz" | $(SHA256SUM) -c - && \
+		tar -xzf tools/lua.tmp/lua.tar.gz --strip-components=1 -C tools/lua.tmp/src && \
+		$(MAKE) -s -C tools/lua.tmp/src posix && \
+		mv tools/lua.tmp/src/src/lua tools/lua.tmp/bin/lua && \
+		rm -rf tools/lua.tmp/src tools/lua.tmp/lua.tar.gz && \
+		rm -rf tools/lua && mv tools/lua.tmp tools/lua; \
 	fi
 
 .PHONY: tidy
@@ -135,10 +155,12 @@ pin-check: ## Compose pin is not behind the newest tag and equals THESADA_RELEAS
 
 # One integration run gives both the pass/fail and the profile the coverage gate reads.
 INTEGRATION_PROFILE ?= coverage-integration.out
+# Parallel tests per package. Each one holds its own database clone and brokers.
+INTEGRATION_PARALLEL ?= 8
 
 .PHONY: test-integration
 test-integration: ## DB-backed tests via testcontainers, writes the coverage profile (needs Docker, 1200s timeout)
-	$(GO) test -tags integration -timeout 1200s -covermode=set -coverprofile=$(INTEGRATION_PROFILE) ./...
+	$(GO) test -tags integration -parallel $(INTEGRATION_PARALLEL) -timeout 1200s -covermode=set -coverprofile=$(INTEGRATION_PROFILE) ./...
 
 .PHONY: cover
 cover: ## Coverage of the security packages on the integration lane (needs Docker)

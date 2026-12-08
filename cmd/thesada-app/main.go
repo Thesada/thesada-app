@@ -70,7 +70,12 @@ func main() {
 	// CI deploy workflow before the binary symlink swap so a broken
 	// migration aborts the deploy with the old binary still serving.
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
-		if err := migrations.Apply(rootCtx, pool); err != nil {
+		migratePool := pool
+		if cfg.DatabaseURLMigrate != "" && cfg.DatabaseURLMigrate != cfg.DatabaseURL {
+			migratePool = mustOpenDB(rootCtx, cfg.DatabaseURLMigrate)
+			defer migratePool.Close()
+		}
+		if err := migrations.Apply(rootCtx, migratePool); err != nil {
 			slog.Error("migrate failed", "err", err)
 			os.Exit(1)
 		}
@@ -99,6 +104,19 @@ func main() {
 		}
 		slog.Info("backfill-secrets done",
 			"devices_scanned", res.Devices, "devices_migrated", res.DevicesMigrated, "secrets_written", res.Secrets)
+		return
+	}
+
+	// `reblank-configs` re-blanks every stored config.json row, current and history, with the
+	// current secret key pattern. A current row backfill-secrets still has to migrate is left.
+	if len(os.Args) > 1 && os.Args[1] == "reblank-configs" {
+		res, err := service.ReblankStoredConfigs(rootCtx, services.Devices, services.DeviceFiles)
+		if err != nil {
+			slog.Error("reblank-configs failed", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("reblank-configs done", "devices_scanned", res.Devices, "current_reblanked", res.Current,
+			"history_reblanked", res.History, "pending_backfill", res.PendingBackfill, "unparseable", res.Unparseable)
 		return
 	}
 
@@ -186,6 +204,8 @@ func main() {
 	// Unclaimed enrollment rows are the one thing in this schema an
 	// unauthenticated caller can create, so they need a sweep of their own.
 	services.Enrollments.StartPruner(rootCtx, cfg.EnrollmentPruneInterval)
+	// Second-factor challenges and passkey ceremonies a login gave up on.
+	services.Auth.StartChallengePruner(rootCtx, 0)
 	hub := ws.New(cfg)
 
 	bootstrapAdmin(cfg, services)

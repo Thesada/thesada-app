@@ -33,9 +33,12 @@ func (s *Server) handleDeviceList(w http.ResponseWriter, r *http.Request) {
 }
 
 // alertsUnheard is true while the tenant has a paired device and no subscriber.
-// A failed check logs and shows no banner.
+// A live refresh swaps only the list below the banner and skips it. A failure shows no banner.
 // in: request, tenant id. out: bool.
 func (s *Server) alertsUnheard(r *http.Request, tenantID string) bool {
+	if r.Header.Get("HX-Request") == "true" {
+		return false
+	}
 	paired, subs, err := s.services.Alerts.AlertCoverage(r.Context(), tenantID)
 	if err != nil {
 		slog.Error("alerts.coverage_failed", "tenant", tenantID, "err", err)

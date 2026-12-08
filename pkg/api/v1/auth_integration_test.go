@@ -48,6 +48,7 @@ func post(srv http.Handler, path, body string, hdr map[string]string) *httptest.
 }
 
 func TestAuthHandlers(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := apiv1.New(env.Cfg, env.Services, nil, nil)
 

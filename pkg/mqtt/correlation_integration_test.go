@@ -19,6 +19,7 @@ import (
 // TestBrokerUncorrelatedRepliesAreNotStored: a reply without the echoed req_id may answer an
 // earlier request, so drift pulls and chunked reads store nothing from it.
 func TestBrokerUncorrelatedRepliesAreNotStored(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)

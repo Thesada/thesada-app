@@ -58,10 +58,9 @@ type Server struct {
 	// channelConfirms bounds email channel confirm mails per user.
 	channelConfirms *ratelimit.Limiter
 	cliRequests     *cliRequestStore
-	// rulePushes are tenant rule pushes, rulePushOwner maps each to its device.
-	rulePushes    *requestStore[*rulePushResult]
-	rulePushOwner sync.Map
-	jobs          *requestStore[jobResult]
+	// rulePushes are tenant rule pushes, each entry owned by its device.
+	rulePushes *requestStore[*rulePushResult]
+	jobs       *requestStore[jobResult]
 	// deviceWrites holds the device ids with a staged file write in flight.
 	deviceWrites sync.Map
 	// deviceOwners serializes delete and reassign per device id.
@@ -154,6 +153,7 @@ func (s *Server) parseTemplates() {
 func (s *Server) routes() {
 	s.mux.Handle("GET /static/", http.FileServer(http.FS(staticFS)))
 	s.mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
+	s.mux.HandleFunc("GET /robots.txt", s.handleRobots)
 	s.mux.HandleFunc("GET /", s.handleIndex)
 	s.mux.HandleFunc("GET /login", s.handleLoginForm)
 	s.mux.HandleFunc("POST /login", s.handleLoginSubmit)
@@ -223,6 +223,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /admin/tenants/{slug}/users/{user_id}/edit", authmw.RequireSuperAdmin(s.handleAdminTenantUserEdit))
 	s.mux.HandleFunc("POST /admin/tenants/{slug}/users/{user_id}/edit", authmw.RequireSuperAdmin(s.handleAdminTenantUserUpdate))
 	s.mux.HandleFunc("POST /admin/tenants/{slug}/users/{user_id}/send-reset", authmw.RequireSuperAdmin(s.handleAdminTenantUserSendReset))
+	s.mux.HandleFunc("POST /admin/tenants/{slug}/users/{user_id}/clear-2fa", authmw.RequireSuperAdmin(s.handleAdminTenantUserClearSecondFactor))
 	s.mux.HandleFunc("POST /admin/tenants/{slug}/users/{user_id}/toggle-admin", authmw.RequireSuperAdmin(s.handleAdminTenantUserToggle))
 	s.mux.HandleFunc("POST /admin/tenants/{slug}/users/{user_id}/delete", authmw.RequireSuperAdmin(s.handleAdminTenantUserDelete))
 	s.mux.HandleFunc("GET /admin/devices", authmw.RequireSuperAdmin(s.handleAdminDevices))
@@ -311,8 +312,19 @@ func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int
 	_, _ = buf.WriteTo(w)
 }
 
-// handleIndex sends the visitor to the device list (auth lands later).
-// in: writer, request. out: 302 to /devices.
+// handleIndex sends / to the device list and answers 404 for any other unmatched path.
+// in: writer, request. out: 302 to /devices, or 404.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
 	http.Redirect(w, r, "/devices", http.StatusFound)
+}
+
+// handleRobots tells crawlers to skip the whole app.
+// in: writer, request. out: text/plain Disallow-all.
+func (s *Server) handleRobots(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte("User-agent: *\nDisallow: /\n"))
 }

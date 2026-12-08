@@ -119,17 +119,6 @@ type DeviceFileHistory struct {
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
-// DeviceFileObservation is drift telemetry: what hash the device's
-// retained <prefix>/info reported, when. No content payload - that
-// lives in DeviceFile (current) or DeviceFileHistory (older).
-type DeviceFileObservation struct {
-	ID             int64     `json:"id"`
-	DevicePK       uuid.UUID `json:"device_pk"`
-	Path           string    `json:"path"`
-	ReportedSHA256 string    `json:"reported_sha256"`
-	ObservedAt     time.Time `json:"observed_at"`
-}
-
 // DeviceRuleWorkspace is the canonical Blockly workspace for a device
 // file slot. LuaContent is the generated artifact; WorkspaceJSON is what
 // the editor reloads.

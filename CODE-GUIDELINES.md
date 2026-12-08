@@ -193,8 +193,8 @@ remain true. It runs in CI on every PR.
 gates, and oauth's DB-backed paths count against a real Postgres
 (testcontainers, no mocked DB). The `integration` job in CI runs it.
 
-`pkg/service/auth.go` is gated too, as a **file** rather than a package
-(the `FILES` list in the script). `pkg/service` as a whole sits around
+`pkg/service/auth.go`, `auth_passkey.go` and `auth_totp.go` are gated too,
+each as a **file** rather than a package (the `FILES` list in the script). `pkg/service` as a whole sits around
 84 % over a wide surface, so gating the package would block PRs on code
 that has nothing to do with auth. Per-file coverage is summed off the
 coverprofile, merging duplicate blocks by span first - every test binary

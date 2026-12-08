@@ -10,8 +10,8 @@
 //	go test -tags integration ./...
 //
 // Requires a reachable Docker daemon (testcontainers talks to it directly). The
-// image matches prod - timescale/timescaledb:2.27.1-pg17 - so SQL-shape and
-// extension behaviour line up with what deploys.
+// image is Image below, the self-host compose pin. A deploy may run a newer
+// patch release of the same timescaledb and Postgres major.
 package servicetest
 
 import (
@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -31,9 +30,10 @@ import (
 	"thesada.app/app/pkg/db"
 )
 
-// Image is the TimescaleDB tag the test container runs. Kept in lockstep with
-// the production database image so tests exercise the prod engine.
-const Image = "timescale/timescaledb:2.27.1-pg17"
+// Image is the TimescaleDB tag the test container runs. It equals the
+// deploy/docker-compose.yml pin (TestImageMatchesTheComposePin), which tracks
+// the production database image, so tests exercise the prod engine.
+const Image = "timescale/timescaledb:2.32.1-pg17"
 
 // dbName must be `thesada_app`: migration 0013 does `GRANT CONNECT ON DATABASE
 // thesada_app`, which fails under any other name.
@@ -43,7 +43,7 @@ const dbName = "thesada_app"
 // so writes through its pool bypass RLS - exactly what seeding needs.
 const superUser = "postgres"
 
-// rolePassword is shared by the superuser and all three thesada_app* roles. The
+// rolePassword is shared by the superuser and every thesada_app* role. The
 // container is disposable, so a fixed literal keeps URL rewriting trivial.
 const rolePassword = "svctest"
 
@@ -99,7 +99,8 @@ func startOnce(t *testing.T, run runFunc) (string, error) {
 		// caggs) and intermittently deadlocks on a fresh container. Schema +
 		// service tests never need background refresh. Prod keeps them on.
 		testcontainers.WithCmd("postgres", "-c", "timescaledb.max_background_workers=0",
-			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"),
+			"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
+			"-c", "max_connections=500"),
 		// Throwaway data, so no durability: the data dir lives in memory.
 		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw"}),
 		waitReady(),
@@ -169,10 +170,11 @@ func provision(ctx context.Context, super *db.Pool) error {
 	return nil
 }
 
-// BootstrapProdRoles gives the container the production role shape, mirroring
-// infrastructure playbooks/templates/thesada-app-db-bootstrap.sql.j2:
-// thesada_app owns the database and schema, is NOSUPERUSER NOBYPASSRLS, and is
-// a member of the BYPASSRLS thesada_app_admin. Migrating as thesada_app then
+// MigrateRole is the role `thesada-app migrate` runs as in production.
+const MigrateRole = "thesada_app_migrate"
+
+// BootstrapProdRoles gives the container the production role shape:
+// BootstrapLegacyRoles, then SplitMigrateRole. Migrating as MigrateRole then
 // meets FORCE RLS the way the production migrate run does.
 // in: testing.T, superuser pool. out: none.
 func BootstrapProdRoles(t *testing.T, super *db.Pool) {
@@ -182,9 +184,39 @@ func BootstrapProdRoles(t *testing.T, super *db.Pool) {
 	}
 }
 
+// BootstrapLegacyRoles is the role shape before 0051: thesada_app owns the
+// database and schema, is NOSUPERUSER NOBYPASSRLS, and is a member of the
+// BYPASSRLS thesada_app_admin. For upgrade tests.
+// in: testing.T, superuser pool. out: none.
+func BootstrapLegacyRoles(t *testing.T, super *db.Pool) {
+	t.Helper()
+	if err := bootstrapLegacyRoles(context.Background(), super); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// SplitMigrateRole is the superuser step before 0051 runs. MigrateRole takes
+// the database and schema, thesada_app keeps USAGE and leaves thesada_app_admin.
+// in: testing.T, superuser pool. out: none.
+func SplitMigrateRole(t *testing.T, super *db.Pool) {
+	t.Helper()
+	if err := splitMigrateRole(context.Background(), super); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // bootstrapProdRoles is BootstrapProdRoles without the testing.T.
 // in: context, superuser pool. out: error.
 func bootstrapProdRoles(ctx context.Context, super *db.Pool) error {
+	if err := bootstrapLegacyRoles(ctx, super); err != nil {
+		return err
+	}
+	return splitMigrateRole(ctx, super)
+}
+
+// bootstrapLegacyRoles is BootstrapLegacyRoles without the testing.T.
+// in: context, superuser pool. out: error.
+func bootstrapLegacyRoles(ctx context.Context, super *db.Pool) error {
 	if _, err := super.Exec(ctx, `
 		CREATE ROLE thesada_app_admin LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '`+rolePassword+`';
 		CREATE ROLE thesada_app_mqtt  LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '`+rolePassword+`';
@@ -199,7 +231,25 @@ func bootstrapProdRoles(ctx context.Context, super *db.Pool) error {
 		    GRANT USAGE, CREATE ON SCHEMA _timescaledb_internal TO thesada_app_admin;
 		  END IF;
 		END $$;`); err != nil {
-		return fmt.Errorf("bootstrap production roles: %w", err)
+		return fmt.Errorf("bootstrap legacy roles: %w", err)
+	}
+	return nil
+}
+
+// splitMigrateRole is SplitMigrateRole without the testing.T. The same SQL as
+// the infrastructure db bootstrap, see docs/runbook.md, Migrations.
+// in: context, superuser pool. out: error.
+func splitMigrateRole(ctx context.Context, super *db.Pool) error {
+	if _, err := super.Exec(ctx, `
+		CREATE ROLE `+MigrateRole+` LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '`+rolePassword+`';
+		GRANT thesada_app, thesada_app_admin TO `+MigrateRole+`;
+		ALTER DATABASE `+dbName+` OWNER TO `+MigrateRole+`;
+		GRANT CONNECT ON DATABASE `+dbName+` TO thesada_app;
+		ALTER SCHEMA public OWNER TO `+MigrateRole+`;
+		REVOKE ALL ON SCHEMA public FROM thesada_app;
+		GRANT USAGE ON SCHEMA public TO thesada_app;
+		REVOKE thesada_app_admin FROM thesada_app;`); err != nil {
+		return fmt.Errorf("split the migrate role: %w", err)
 	}
 	return nil
 }
@@ -218,15 +268,25 @@ func openAs(ctx context.Context, baseURL, role string) (*db.Pool, error) {
 	return pool, nil
 }
 
+// dbURL rewrites a base connection URL to another database of the same server.
+// in: base URL, database name. out: rewritten URL, error.
+func dbURL(baseURL, name string) (string, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return "", err
+	}
+	u.Path = "/" + name
+	return u.String(), nil
+}
+
 // openDB opens a superuser pool on another database of the same server.
 // in: context, base URL, database name. out: pool, error. The caller closes it.
 func openDB(ctx context.Context, baseURL, name string) (*db.Pool, error) {
-	u, err := url.Parse(baseURL)
+	dsn, err := dbURL(baseURL, name)
 	if err != nil {
 		return nil, err
 	}
-	u.Path = "/" + name
-	pool, err := db.Open(ctx, u.String())
+	pool, err := db.Open(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open %s pool: %w", name, err)
 	}
@@ -237,34 +297,20 @@ func openDB(ctx context.Context, baseURL, name string) (*db.Pool, error) {
 // in: testing.T, base URL, role. out: pool.
 func OpenAs(t *testing.T, baseURL, role string) *db.Pool {
 	t.Helper()
-	dsn, err := roleURL(baseURL, role)
-	if err != nil {
-		t.Fatalf("build %s URL: %v", role, err)
-	}
-	pool, err := db.Open(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("open %s pool: %v", role, err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return OpenAsTraced(t, baseURL, role, nil)
 }
 
 // OpenAsTraced is OpenAs with a pgx query tracer, for tests that count statements.
-// in: testing.T, base URL, role, tracer. out: pool, closed on cleanup.
+// in: testing.T, base URL, role, tracer (nil: none). out: pool, closed on cleanup.
 func OpenAsTraced(t *testing.T, baseURL, role string, tracer pgx.QueryTracer) *db.Pool {
 	t.Helper()
 	dsn, err := roleURL(baseURL, role)
 	if err != nil {
 		t.Fatalf("build %s URL: %v", role, err)
 	}
-	cfg, err := pgxpool.ParseConfig(dsn)
+	pool, err := db.OpenTraced(context.Background(), dsn, tracer)
 	if err != nil {
-		t.Fatalf("parse %s URL: %v", role, err)
-	}
-	cfg.ConnConfig.Tracer = tracer
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("open traced %s pool: %v", role, err)
+		t.Fatalf("open %s pool: %v", role, err)
 	}
 	t.Cleanup(pool.Close)
 	return pool

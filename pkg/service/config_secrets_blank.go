@@ -2,8 +2,10 @@
 // config.json content before it is persisted to device_files / history. The
 // real values live encrypted in device_config_secrets (pkg/secrets); the
 // stored snapshot keeps the config shape with the sensitive leaves emptied so
-// an operator never reads a secret back out of a snapshot, a history row, or
-// the config editor.
+// an operator never reads a secret back out of a snapshot or a history row.
+// The config editor's "Load from device" shows the file as the device sent
+// it: masked firmware sends markers, older firmware the plaintext, and only
+// the super admin reaches that page.
 //
 // Two layers:
 //   - explicit allowlist: the scalar secret fields (ScalarSecretFields), by
@@ -87,6 +89,10 @@ func blankConfigSecrets(content string) (string, bool, error) {
 	}
 	// Backstop: any sensitive-looking scalar leaf anywhere in the tree.
 	if blankSensitiveLeaves(m) {
+		changed = true
+	}
+	// A password inside a URL value, whatever its key.
+	if blankURLCredentials(m) {
 		changed = true
 	}
 	if !changed {
@@ -238,6 +244,112 @@ func blankSensitiveLeaves(v any) bool {
 		}
 	}
 	return changed
+}
+
+// urlCredentialRE matches the user:password@ part of a URL (the password may be
+// empty or hold an @). The password runs to the last @ before the first / ? or #.
+var urlCredentialRE = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://[^/?#\s@:]*):[^/?#\s]*@`)
+
+// blankURLCredentials recurses maps and arrays and empties the password
+// inside every URL string, keeping the user name: "user:@host". out: changed.
+func blankURLCredentials(v any) bool {
+	changed := false
+	blank := func(s string) (string, bool) {
+		out := urlCredentialRE.ReplaceAllString(s, "$1:@")
+		return out, out != s
+	}
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			if s, ok := val.(string); ok {
+				if out, c := blank(s); c {
+					t[k], changed = out, true
+				}
+			} else if blankURLCredentials(val) {
+				changed = true
+			}
+		}
+	case []any:
+		for i, val := range t {
+			if s, ok := val.(string); ok {
+				if out, c := blank(s); c {
+					t[i], changed = out, true
+				}
+			} else if blankURLCredentials(val) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// URLCredentialPaths lists the dotted path of every string leaf that holds a
+// URL with user:password@, an empty password included. out: paths, sorted.
+func URLCredentialPaths(content string) []string {
+	var m any
+	if json.Unmarshal([]byte(content), &m) != nil {
+		return nil
+	}
+	var out []string
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch t := v.(type) {
+		case map[string]any:
+			for k, val := range t {
+				walk(val, strings.TrimPrefix(path+"."+k, "."))
+			}
+		case []any:
+			for i, val := range t {
+				walk(val, path+"."+strconv.Itoa(i))
+			}
+		case string:
+			if urlCredentialRE.MatchString(t) {
+				out = append(out, path)
+			}
+		}
+	}
+	walk(m, "")
+	sort.Strings(out)
+	return out
+}
+
+// HasURLCredential reports whether a config value, JSON or a bare string,
+// holds a URL with user:password@. in: value. out: bool.
+func HasURLCredential(value string) bool {
+	return len(URLCredentialPaths(value)) > 0 || urlCredentialRE.MatchString(value)
+}
+
+// WifiSSIDsByIndex returns each wifi.networks[] entry's SSID at its index, ""
+// for an entry without one. out: SSIDs, nil when the content does not parse.
+func WifiSSIDsByIndex(content string) []string {
+	var m map[string]any
+	if json.Unmarshal([]byte(content), &m) != nil {
+		return nil
+	}
+	nets := wifiNetworks(m)
+	out := make([]string, len(nets))
+	for i, n := range nets {
+		out[i], _ = n["ssid"].(string)
+	}
+	return out
+}
+
+// DuplicateWifiSSIDs lists every SSID that more than one wifi.networks[] entry
+// uses, byte for byte. Each SSID keys one stored password, on the app and in
+// NVS, so two networks with one SSID cannot keep two. out: SSIDs in config order.
+func DuplicateWifiSSIDs(content string) []string {
+	var m map[string]any
+	if json.Unmarshal([]byte(content), &m) != nil {
+		return nil
+	}
+	seen := map[string]int{}
+	var out []string
+	for _, ssid := range WifiNetworkSSIDs(m) {
+		if seen[ssid]++; seen[ssid] == 2 {
+			out = append(out, ssid)
+		}
+	}
+	return out
 }
 
 // primaryWifiSSID is the first configured SSID, the one provisioning gives the legacy

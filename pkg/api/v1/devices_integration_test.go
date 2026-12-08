@@ -34,6 +34,7 @@ func get(srv http.Handler, path string, hdr map[string]string) *httptest.Respons
 }
 
 func TestDeviceReadHandlers(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := authmw.APIMiddleware(env.Services.Auth, env.Services.ApiTokens, authmw.APICSRFGuard{}, nil)(apiv1.New(env.Cfg, env.Services, nil, nil))
 	ctx := context.Background()

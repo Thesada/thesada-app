@@ -51,6 +51,7 @@ func passkeyLogin(t *testing.T, auth *service.AuthService, key *webauthntest.Aut
 }
 
 func TestPasskey_EnrollLoginReplayRemove(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	const tenant = "pk-a"
@@ -155,6 +156,7 @@ func TestPasskey_EnrollLoginReplayRemove(t *testing.T) {
 }
 
 func TestPasskey_ConfirmPassword(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	const tenant = "pk-pw"
@@ -172,6 +174,7 @@ func TestPasskey_ConfirmPassword(t *testing.T) {
 }
 
 func TestPasskey_RLSIsolatesTenants(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	env.SeedTenant(t, "pk-iso-a")
@@ -189,8 +192,8 @@ func TestPasskey_RLSIsolatesTenants(t *testing.T) {
 	if err := auth.DeletePasskey("pk-iso-b", a.ID, ownList[0].ID); !errors.Is(err, service.ErrNotFound) {
 		t.Fatalf("B deletes A's key = %v, want ErrNotFound", err)
 	}
-	if has, err := auth.HasPasskeys("pk-iso-b", a.ID); err != nil || has {
-		t.Fatalf("B sees A's keys has=%v err=%v", has, err)
+	if has, err := auth.HasPasskeys("pk-iso-b", a.ID); !errors.Is(err, service.ErrNotFound) || has {
+		t.Fatalf("B sees A's keys has=%v err=%v, want ErrNotFound", has, err)
 	}
 
 	// Raw insert under B's tenant naming A's user is refused by WITH CHECK.

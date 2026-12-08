@@ -10,7 +10,7 @@
 # integration tests run once for both the pass/fail and the coverage gate.
 # go test -cover instruments each package for its own tests only, so a
 # package is measured against its own statements, as -coverpkg did before.
-# pkg/service (auth.go) is deliberately absent: large surface, gated separately.
+# pkg/service is deliberately absent: large surface, its auth files are gated separately.
 #
 # Usage:
 #   make coverage                                   # runs test-integration, then this
@@ -29,9 +29,11 @@ PKGS=(csrf oauth pki authmw)
 # allow-long-comment
 # FILES gates one file at a time, for packages too broad to gate whole (#281):
 # pkg/service sits around 84% over a wide surface, so gating the package would
-# block unrelated PRs; auth.go is the part that carries the security contract.
+# block unrelated PRs; the auth files carry the security contract.
 FILES=(
   "pkg/service/auth.go"
+  "pkg/service/auth_passkey.go"
+  "pkg/service/auth_totp.go"
 )
 
 if [ ! -s "$PROFILE" ] || [ "$(head -n 1 "$PROFILE")" != "mode: set" ]; then

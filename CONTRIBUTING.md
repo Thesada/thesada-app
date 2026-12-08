@@ -52,7 +52,7 @@ Every PR has to pass six gates before merge. All of them are jobs in
 | `lint` | The curated linter set in `.golangci.yml` (errcheck, staticcheck, govet, ineffassign, unused, bodyclose, errorlint, misspell, prealloc, unconvert). |
 | `pools-app-guard` | No new `pools.App.{Query,Exec,...}` callers outside the grandfathered allowlist. See **Tenant isolation guard** below. |
 | `unit` | `make test`, the non-integration lane. |
-| `coverage` | 80% statement floor on the security packages (csrf, oauth, pki, authmw) plus `pkg/service/auth.go` gated as a single file. Runs `-tags integration`, so it needs Docker for testcontainers. |
+| `coverage` | 80% statement floor on the security packages (csrf, oauth, pki, authmw) plus `pkg/service/auth.go`, `auth_passkey.go` and `auth_totp.go` gated file by file. Runs `-tags integration`, so it needs Docker for testcontainers. |
 | `govulncheck` | Reachable-symbol vuln scan (`golang.org/x/vuln`). |
 | `gosec` | HIGH-severity static security findings; full report uploaded as a workflow artifact. |
 

@@ -18,7 +18,7 @@ import (
 // TestAdminAuditTrail, TestAdminMqttShell and the service audit tests.
 var deviceSendSites = map[string]string{
 	"runCLICmd":                  "device.command, written at enqueue in handleAdminDeviceConfigCmd",
-	"runCLIWrite":                "device.config_write, written at enqueue in handleAdminDeviceConfigWrite (sends via stagedWrite)",
+	"runCLIWriteThen":            "device.config_write, written at enqueue in handleAdminDeviceConfigWrite (sends via stagedWrite), or the rules push write",
 	"handleAdminMqttWS":          "mqtt.shell_publish / mqtt.shell_subscribe, one row per session",
 	"handleAdminDeviceDelete":    "device.delete",
 	"cascadeDeleteOne":           "device.delete (bulk)",
@@ -33,7 +33,7 @@ var deviceSendSites = map[string]string{
 	"ownerCertClear":             "cert.revoke",
 	"secretState":                "read only (secret.info presence)",
 	"recoveryPath":               "read only (dynsec client state)",
-	"runRulePush":                "rules.tenant_push, written at enqueue in handleDeviceRulesPush (staged write, then lua.reload)",
+	"runRulePush":                "rules.tenant_push, written by auditRulePush pending before the send and again once the push ended (staged write, then lua.reload)",
 	"runConfigLoad":              "device.command (config.load), written at enqueue in handleAdminDeviceConfigLoad",
 	"clearOnDevice":              "device_secret.clear_nvs, written by handleAdminDeviceSecretsClearDevice",
 }
@@ -93,5 +93,49 @@ func TestDeviceSendSitesAreAudited(t *testing.T) {
 		if !found[n] {
 			t.Errorf("deviceSendSites lists %s, which no longer talks to the broker", n)
 		}
+	}
+}
+
+// rawPublishSites may call mqtt.PublishRaw. Every other send to a device goes
+// through a pkg/mqtt CLI call that holds the per-device lock. The MQTT shell
+// publishes verbatim to any topic under the tenant tree.
+var rawPublishSites = map[string]bool{"handleAdminMqttWS": true}
+
+func TestDeviceSendsHoldTheCLILock(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "PublishRaw" {
+					return true
+				}
+				if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "mqtt" {
+					seen++
+					if !rawPublishSites[fd.Name.Name] {
+						t.Errorf("%s (%s) calls mqtt.PublishRaw: send CLI commands with CLISend or CLIRequest", fd.Name.Name, path)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no mqtt.PublishRaw call found, the parser no longer matches the code")
 	}
 }

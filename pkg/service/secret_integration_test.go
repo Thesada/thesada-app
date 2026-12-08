@@ -23,6 +23,7 @@ import (
 const testKEK = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
 
 func TestSecretService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	dev := env.Services.Devices
 	ctx := context.Background()

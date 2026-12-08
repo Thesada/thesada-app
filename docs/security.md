@@ -179,8 +179,21 @@ silently off.
 secret still in its stored config into the encrypted store, and re-blanks
 the config. Run it once, right after enabling the feature and before
 device configs re-ingest (config ingest blanks `config.json` from then
-on, so a re-ingested config has nothing left to migrate). It does not
-purge plaintext from older `device_file_history` rows.
+on, so a re-ingested config has nothing left to migrate). It reads only
+the current row.
+
+`thesada-app reblank-configs` re-blanks every stored `config.json` row,
+current and history, with the current secret key pattern and the password
+inside a URL value. Run it once after an upgrade that adds a key to the
+pattern or a value shape (URL passwords, the first release after 26.11.6),
+and after `backfill-secrets`. It keeps each row's sha, source and time, needs no
+KEK and is safe to run again. Its done line counts:
+
+| Field | Meaning | Action |
+|---|---|---|
+| `current_reblanked`, `history_reblanked` | rows blanked in place | none |
+| `pending_backfill` | current rows left, they hold a value the store takes | run `backfill-secrets`, then this again |
+| `unparseable` | rows left, object-shaped content that does not parse | the WARN line `config.reblank.unparseable` names each one |
 
 `thesada-app migrate-legacy-wifi` re-keys each device's bare legacy
 `wifi.password` row to `wifi.password:<primary SSID>` of its stored config,

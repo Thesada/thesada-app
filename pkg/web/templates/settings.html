@@ -130,6 +130,9 @@
   {{if .PasskeyError}}
   <div class="mb-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">That password is not right.</div>
   {{end}}
+  {{if .PasskeyLimited}}
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">Too many attempts. Wait a few minutes and try again.</div>
+  {{end}}
   {{if eq .SavedSection "passkey"}}
   <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Passkeys updated.</div>
   {{end}}

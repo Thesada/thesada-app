@@ -17,7 +17,7 @@ import (
 )
 
 // mig0041Apply runs the 0041 body as the runner does, on the production
-// migrate role (thesada_app: owner, NOBYPASSRLS, FORCE RLS on).
+// migrate role (thesada_app_migrate: owner, NOBYPASSRLS, FORCE RLS on).
 func mig0041Apply(t *testing.T, env *servicetest.Env) error {
 	t.Helper()
 	body, err := migrations.FS.ReadFile("0041_cert_pubkey_backfill_rls.sql")
@@ -26,7 +26,7 @@ func mig0041Apply(t *testing.T, env *servicetest.Env) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return pgx.BeginFunc(ctx, env.Pools.App, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, env.Migrate, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, string(body))
 		return err
 	})
@@ -35,6 +35,7 @@ func mig0041Apply(t *testing.T, env *servicetest.Env) error {
 // TestMigration0041_BackfillsPubkeyUnderTheProductionRole: the 0031 rule
 // fills null pubkeys once the data step runs as the BYPASSRLS role.
 func TestMigration0041_BackfillsPubkeyUnderTheProductionRole(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const tenant, other = "mig41", "mig41-other"
@@ -83,7 +84,7 @@ func TestMigration0041_BackfillsPubkeyUnderTheProductionRole(t *testing.T) {
 	want := map[string]string{"41a1": keyA, "41a2": "", "41a3": "", "41a4": keyC, "41a5": "", "41a6": ""}
 	for run := 1; run <= 2; run++ {
 		if err := mig0041Apply(t, env); err != nil {
-			t.Fatalf("apply 0041 as thesada_app (run %d): %v", run, err)
+			t.Fatalf("apply 0041 as the migrate role (run %d): %v", run, err)
 		}
 		for serial, key := range want {
 			var got *string

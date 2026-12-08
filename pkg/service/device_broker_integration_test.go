@@ -63,6 +63,7 @@ func loadDevice(t *testing.T, env *servicetest.Env, pk uuid.UUID) *service.Devic
 }
 
 func TestBrokerIdentity_SurvivesReassignAndStaysOnOneRow(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	dev := env.Services.Devices
 	ctx := context.Background()
@@ -113,6 +114,7 @@ func TestBrokerIdentity_SurvivesReassignAndStaysOnOneRow(t *testing.T) {
 // A row with no recorded identity (pre-0040 pairing) keeps the old tenant's
 // identity through a reassign instead of reading as the new tenant's.
 func TestBrokerIdentity_ReassignPinsAnUnrecordedIdentityToTheOldTenant(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	dev := env.Services.Devices
 	ctx := context.Background()
@@ -144,6 +146,7 @@ func TestBrokerIdentity_ReassignPinsAnUnrecordedIdentityToTheOldTenant(t *testin
 // The unpinned fallback reads the row's tenant, and a stale snapshot from
 // another tenant gets no current identity, so teardown touches neither.
 func TestBrokerIdentityOf_UnpinnedFallsBackToTheRowsTenant(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const a, b = "broker-snap-a", "broker-snap-b"
@@ -161,6 +164,7 @@ func TestBrokerIdentityOf_UnpinnedFallsBackToTheRowsTenant(t *testing.T) {
 }
 
 func TestBrokerIdentity_FormerTenantCannotClaimTheID(t *testing.T) {
+	t.Parallel()
 	for _, stale := range []bool{false, true} {
 		name := "current"
 		if stale {
@@ -202,6 +206,7 @@ func TestBrokerIdentity_FormerTenantCannotClaimTheID(t *testing.T) {
 }
 
 func TestCertificates_LiveCNStaysOnOneRow(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	certs := env.Services.Certificates
 	ctx := context.Background()
@@ -251,7 +256,7 @@ func mig0040Revert(t *testing.T, env *servicetest.Env) {
 }
 
 // mig0040Apply runs the 0040 body the way the runner does, in one tx on the
-// production migrate role (thesada_app: owner, NOBYPASSRLS, FORCE RLS on).
+// production migrate role (thesada_app_migrate: owner, NOBYPASSRLS, FORCE RLS on).
 func mig0040Apply(t *testing.T, env *servicetest.Env) error {
 	t.Helper()
 	body, err := migrations.FS.ReadFile("0040_device_broker_identity.sql")
@@ -260,7 +265,7 @@ func mig0040Apply(t *testing.T, env *servicetest.Env) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return pgx.BeginFunc(ctx, env.Pools.App, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, env.Migrate, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, string(body))
 		return err
 	})
@@ -277,9 +282,10 @@ func seedCert(t *testing.T, env *servicetest.Env, pk uuid.UUID, serial, cn strin
 	}
 }
 
-// TestMigration0040_BackfillsUnderTheProductionRole reruns 0040 as thesada_app
+// TestMigration0040_BackfillsUnderTheProductionRole reruns 0040 as the migrate role
 // over pre-0040 rows: every legacy shape lands where teardown will look.
 func TestMigration0040_BackfillsUnderTheProductionRole(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const a, b, c = "mig-a", "mig-b", "mig-c"
@@ -311,7 +317,7 @@ func TestMigration0040_BackfillsUnderTheProductionRole(t *testing.T) {
 	seedCert(t, env, held, "c8", cnOf(c, heldID), true, 0)          // C has its own row for the id
 
 	if err := mig0040Apply(t, env); err != nil {
-		t.Fatalf("apply 0040 as thesada_app: %v", err)
+		t.Fatalf("apply 0040 as the migrate role: %v", err)
 	}
 	for _, w := range []struct {
 		name    string

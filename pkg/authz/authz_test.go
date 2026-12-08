@@ -45,6 +45,7 @@ var allActions = []Action{
 	UserToggleAdmin,
 	UserDelete,
 	UserSendReset,
+	UserClearSecondFactor,
 	RulesWorkspaceSave,
 	RuleTemplateSave,
 	RuleTemplateDelete,

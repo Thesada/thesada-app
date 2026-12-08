@@ -15,6 +15,7 @@ import (
 // TestNotificationChannelLimits: label and target caps, a duplicate target on
 // update, and which telegram channel a kind-only subscription binds.
 func TestNotificationChannelLimits(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	al := env.Services.Alerts
 	ctx := context.Background()

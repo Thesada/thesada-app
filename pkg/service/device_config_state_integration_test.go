@@ -15,6 +15,7 @@ import (
 // TestEndConfigChange_KeepsALaterWindow: a close that comes after another mark, as a command that
 // outlived its claim does, leaves the later window in place. A close with no later mark ends its own.
 func TestEndConfigChange_KeepsALaterWindow(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	df := env.Services.DeviceFiles

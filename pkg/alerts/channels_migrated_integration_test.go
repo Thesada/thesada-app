@@ -20,6 +20,7 @@ import (
 // (account email, users.telegram_chat_id, a webhook destination) still gets an
 // alert on every channel exactly once after 0043 moved them into channel rows.
 func TestDispatch_MigratedUserGetsEachChannelOnce(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	devicePk, alertID := seedAlert(t, env, "acme")
@@ -48,7 +49,7 @@ func TestDispatch_MigratedUserGetsEachChannelOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := pgx.BeginFunc(mctx, env.Pools.App, func(tx pgx.Tx) error {
+		if err := pgx.BeginFunc(mctx, env.Migrate, func(tx pgx.Tx) error {
 			_, err := tx.Exec(mctx, string(body))
 			return err
 		}); err != nil {

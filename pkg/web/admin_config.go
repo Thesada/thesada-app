@@ -144,6 +144,18 @@ func (s *Server) handleAdminDeviceConfigCmd(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "command required", http.StatusBadRequest)
 		return
 	}
+	if req.Command == "config.set" {
+		var stored string
+		if snap, err := s.services.DeviceFiles.Latest(r.Context(), device.TenantID, device.ID, configSnapshotKey); err != nil {
+			slog.Error("config.set check: config snapshot read failed", "device", device.DeviceID, "err", err)
+		} else if snap != nil {
+			stored = snap.Content
+		}
+		if msg := configSetRefusal(req.Payload, stored); msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
+	}
 
 	// A config change must not run beside a staged write that already passed the guard.
 	claim := uuid.Nil
@@ -480,7 +492,14 @@ func (s *Server) handleAdminDeviceConfigWrite(w http.ResponseWriter, r *http.Req
 const snapshotUpsertTimeout = 10 * time.Second
 
 func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, device *service.Device, topicPrefix, path, content string, userID *uuid.UUID) {
-	defer s.releaseDeviceWrite(device.ID, claim)
+	s.runCLIWriteThen(parentCtx, reqID, claim, device, topicPrefix, path, content, userID,
+		func() { s.releaseDeviceWrite(device.ID, claim) })
+}
+
+// runCLIWriteThen is runCLIWrite with the claim release left to release, so a
+// caller with a step after the write (the rules lua.reload) keeps the claim.
+func (s *Server) runCLIWriteThen(parentCtx context.Context, reqID, claim uuid.UUID, device *service.Device, topicPrefix, path, content string, userID *uuid.UUID, release func()) {
+	defer release()
 	// A stall between claim and here (the audit write) may have let another write take over.
 	if !s.renewDeviceWrite(device.ID, claim, writeClaimTTL(s.cfg.CLIRequestTimeout, len(content))) {
 		s.cliRequests.markError(reqID, reqStatusError, "another write took over this device, nothing was sent")
@@ -493,7 +512,7 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 		// A read marker goes out as "", which the guard then checks on the device.
 		content = service.BlankMaskMarkers(content)
 		if msg := configWriteRefusal(path, content, s.blankSecretLookup(parentCtx, device, content)); msg != "" {
-			s.releaseDeviceWrite(device.ID, claim)
+			release()
 			s.cliRequests.markError(reqID, reqStatusError, msg)
 			return
 		}
@@ -506,7 +525,7 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 		// It spans the claim, so a read of the old file stays stale if the mark after the rename fails.
 		var err error
 		if change, err = s.markConfigChanging(parentCtx, device, writeClaimTTL(s.cfg.CLIRequestTimeout, len(content))); err != nil {
-			s.releaseDeviceWrite(device.ID, claim)
+			release()
 			s.cliRequests.markError(reqID, reqStatusError, "could not record the config change, nothing was sent")
 			return
 		}
@@ -522,7 +541,7 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 			}
 		}
 		// Release before the entry turns terminal, so a write posted on 'done' is not a 409.
-		s.releaseDeviceWrite(device.ID, claim)
+		release()
 		if f != nil {
 			s.cliRequests.markError(reqID, f.status, f.msg)
 		} else {
@@ -542,14 +561,14 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 			if merr := s.endConfigChange(parentCtx, device, change); merr != nil {
 				slog.Error("mark config changed after a failed store", "device", device.DeviceID, "err", merr)
 			}
-			s.releaseDeviceWrite(device.ID, claim)
+			release()
 			s.cliRequests.markError(reqID, reqStatusError, fmt.Sprintf(
 				"%d bytes written to config.json on the device, but the app could not record them. "+
 					"Load from device on the config page to refresh", len(contentBytes)))
 			return
 		}
 	}
-	s.releaseDeviceWrite(device.ID, claim)
+	release()
 
 	s.cliRequests.markDone(reqID, &mqtt.CLIResponse{
 		Cmd: "fs.write",
@@ -679,9 +698,23 @@ func configWriteRefusal(path, content string, check func(field string) (bool, er
 	if err != nil {
 		return "config.json is not one JSON object, nothing was sent"
 	}
+	if dup := service.DuplicateWifiSSIDs(content); len(dup) > 0 {
+		return fmt.Sprintf("config.json lists the WiFi network %q twice. The device keeps one password per network name, "+
+			"remove one of them, nothing was sent", dup[0])
+	}
+	if paths := service.URLCredentialPaths(content); len(paths) > 0 {
+		return fmt.Sprintf("config.json has a password inside a URL at %s. The app never sends or stores one, "+
+			"put it in its own field or set it over serial, nothing was sent", strings.Join(paths, ", "))
+	}
 	if len(unknown) > 0 {
-		return fmt.Sprintf("config.json has %s empty and the app cannot check it on the device. "+
+		msg := fmt.Sprintf("config.json has %s empty and the app cannot check it on the device. "+
 			"Enter its value, or leave the key out if the device does not use it, nothing was sent", strings.Join(unknown, ", "))
+		for _, p := range unknown {
+			if hint, ok := unknownLeafHints[p]; ok {
+				msg += ". " + hint
+			}
+		}
+		return msg
 	}
 	const refusal = "config.json has empty secret fields (snapshots and the editor never show secrets), " +
 		"writing it would erase the device's secrets. Change settings with Push config keys, nothing was sent"
@@ -698,6 +731,48 @@ func configWriteRefusal(path, content string, check func(field string) (bool, er
 		}
 	}
 	return ""
+}
+
+// wifiSSIDKeyRE is the config.set key of one network's SSID.
+var wifiSSIDKeyRE = regexp.MustCompile(`^wifi\.networks\.([0-9]+)\.ssid$`)
+
+// configSetRefusal checks one config.set like configWriteRefusal checks a file:
+// no SSID another stored network uses, no password inside a URL. A missing
+// stored config skips the SSID check, the device decides then.
+// in: payload "<key> <value>", stored config.json content. out: message or "".
+func configSetRefusal(payload, stored string) string {
+	key, value, _ := strings.Cut(strings.TrimSpace(payload), " ")
+	if service.HasURLCredential(value) {
+		return key + " holds a password inside a URL. The app never sends or stores one, " +
+			"put it in its own field or set it over serial, nothing was sent"
+	}
+	if key == "wifi.networks" {
+		if dup := service.DuplicateWifiSSIDs(`{"wifi":{"networks":` + value + `}}`); len(dup) > 0 {
+			return fmt.Sprintf("wifi.networks lists %q twice. The device keeps one password per network name, nothing was sent", dup[0])
+		}
+		return ""
+	}
+	m := wifiSSIDKeyRE.FindStringSubmatch(key)
+	if m == nil {
+		return ""
+	}
+	var ssid string
+	if json.Unmarshal([]byte(value), &ssid) != nil {
+		ssid = value
+	}
+	idx, _ := strconv.Atoi(m[1])
+	for i, other := range service.WifiSSIDsByIndex(stored) {
+		if i != idx && other != "" && other == ssid {
+			return fmt.Sprintf("network %d already uses the SSID %q. The device keeps one password per network name, nothing was sent", i, ssid)
+		}
+	}
+	return ""
+}
+
+// unknownLeafHints adds a line to the refusal of an empty leaf the store has no field for.
+var unknownLeafHints = map[string]string{
+	"cellular.sim_pin": "Snapshots and the editor never keep the SIM PIN, so type it in again. " +
+		"A SIM locked with a PIN stays off the network without it",
 }
 
 // firmwareRefusal stops a staged write before dispatch on firmware that does not echo req_id,

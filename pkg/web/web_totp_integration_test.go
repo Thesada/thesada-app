@@ -21,6 +21,7 @@ import (
 // TestTOTPWeb_EnrolledLoginNeedsACodeAndSettingsCanTurnItOff checks the browser TOTP contract.
 // in: t. out: none.
 func TestTOTPWeb_EnrolledLoginNeedsACodeAndSettingsCanTurnItOff(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "totp-web"

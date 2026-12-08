@@ -68,6 +68,7 @@ func startWebBrokerServer(t *testing.T, env *servicetest.Env, brokerURL string) 
 // over the broker, response marked done in the store, and the output stored
 // as a "read" snapshot by snapshotFromCmdResponse.
 func TestAdminConfigCmd_SnapshotsRead(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -183,6 +184,7 @@ func (d *deviceFS) file(path string) (string, bool) {
 // place, then stored as a "write" snapshot. A device error on a later chunk
 // leaves the live file as it was, removes the staging file and stores nothing.
 func TestAdminConfigWrite_ChunksAndSnapshots(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -325,6 +327,7 @@ func serveNothingInNVS(fd *mqtttest.FakeDevice) {
 // TestAdminConfigWrite_RefreshesTheSecretStore: a device reported "cafe" open, then an
 // operator writes a password for it. The marker goes, so a blank cafe is refused after.
 func TestAdminConfigWrite_RefreshesTheSecretStore(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -358,6 +361,7 @@ func TestAdminConfigWrite_RefreshesTheSecretStore(t *testing.T) {
 // TestAdminConfigCmd_ConfigRenameMakesMarkersStale: an fs.mv over config.json changes
 // the config past the app, so the guard refuses an empty password it passed before.
 func TestAdminConfigCmd_ConfigRenameMakesMarkersStale(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -400,6 +404,7 @@ func TestAdminConfigCmd_ConfigRenameMakesMarkersStale(t *testing.T) {
 // TestAdminConfigWrite_StaleMarkerRefusedAfterRestart: the order lives in the DB, so a
 // new service bundle and server on the same DB still refuse a marker older than a change.
 func TestAdminConfigWrite_StaleMarkerRefusedAfterRestart(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 
@@ -424,6 +429,7 @@ func TestAdminConfigWrite_StaleMarkerRefusedAfterRestart(t *testing.T) {
 // TestAdminConfigWrite_GuardRunsAgainAtWriteTime: a config change between the enqueue
 // check and the worker makes the marker stale, so the worker refuses and sends nothing (M6).
 func TestAdminConfigWrite_GuardRunsAgainAtWriteTime(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -459,6 +465,7 @@ func TestAdminConfigWrite_GuardRunsAgainAtWriteTime(t *testing.T) {
 // TestAdminConfigCmd_ConfigChangeIs409WhileAWriteRuns: a config-changing command takes the
 // device write claim, so it is refused while a write holds it and runs once it is free.
 func TestAdminConfigCmd_ConfigChangeIs409WhileAWriteRuns(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -530,6 +537,7 @@ func TestAdminConfigCmd_ConfigChangeIs409WhileAWriteRuns(t *testing.T) {
 // TestAdminConfigWrite_UnknownRenameMarksConfigChanged: an fs.mv that times out and
 // cannot be read back may have landed, so the config counts as changed.
 func TestAdminConfigWrite_UnknownRenameMarksConfigChanged(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -572,6 +580,7 @@ func TestAdminConfigWrite_UnknownRenameMarksConfigChanged(t *testing.T) {
 // TestAdminConfigWrite_MarksChangeBeforeSending: by the first chunk the config already
 // counts as changed, so a marker from before the write no longer passes the guard.
 func TestAdminConfigWrite_MarksChangeBeforeSending(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -613,6 +622,7 @@ func TestAdminConfigWrite_MarksChangeBeforeSending(t *testing.T) {
 // TestAdminConfigWrite_FailedMarkAfterRenameKeepsMarkersStale: a drift read of the old file
 // while the write runs, then a rename whose change mark fails. Its marker must not pass.
 func TestAdminConfigWrite_FailedMarkAfterRenameKeepsMarkersStale(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -670,6 +680,7 @@ func TestAdminConfigWrite_FailedMarkAfterRenameKeepsMarkersStale(t *testing.T) {
 // TestAdminConfigWrite_SnapshotFailureKeepsOtherWrites: only config.json feeds the guard, so a
 // failed snapshot row of another file leaves the write done (the rules push then reloads).
 func TestAdminConfigWrite_SnapshotFailureKeepsOtherWrites(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -697,6 +708,7 @@ func TestAdminConfigWrite_SnapshotFailureKeepsOtherWrites(t *testing.T) {
 // TestAdminConfigLoad_RefreshesMarkers: Load from device reads config.json server side
 // through the device read path, so it stores the snapshot and a fresh marker (M4).
 func TestAdminConfigLoad_RefreshesMarkers(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -742,6 +754,7 @@ func TestAdminConfigLoad_RefreshesMarkers(t *testing.T) {
 // the first is still on the device: it is refused before anything is sent,
 // and the device takes writes again once the first one finished.
 func TestAdminConfigWrite_SecondWriteToTheDeviceIs409(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

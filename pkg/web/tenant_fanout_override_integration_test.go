@@ -149,6 +149,7 @@ func TestTenantFanOutDeviceBudget(t *testing.T) {
 }
 
 func TestTenantFanOutOverride(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -276,6 +277,7 @@ func TestTenantFanOutOverride(t *testing.T) {
 // A device that took a send counts unconfirmed, not pushed, when the field cannot be resolved again
 // after it or keeps changing past the resend limit: it may hold an older value than the store.
 func TestTenantFanOutUnconfirmed(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

@@ -25,6 +25,7 @@ import (
 )
 
 func TestAdminDeviceSecretsProvision_Integration(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t) // KEK on
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -171,6 +172,7 @@ func TestAdminDeviceSecretsProvision_Integration(t *testing.T) {
 // TestAdminDeviceSecretsClearDevice: the clear action sends secret.clear for one field,
 // leaves the app store alone and records an audit row with the field, never a value.
 func TestAdminDeviceSecretsClearDevice(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -305,6 +307,7 @@ func TestAdminDeviceSecretsClearDevice(t *testing.T) {
 // TestAdminDeviceSecretsClearDevice_DropsWifiRow: a verified clear of a WiFi password drops
 // its device rows. An unverified or failed one keeps them. Markers are file facts either way.
 func TestAdminDeviceSecretsClearDevice_DropsWifiRow(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

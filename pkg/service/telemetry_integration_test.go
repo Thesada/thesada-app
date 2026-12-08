@@ -19,6 +19,7 @@ import (
 )
 
 func TestTelemetryService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	tel := env.Services.Telemetry
 	dev := env.Services.Devices

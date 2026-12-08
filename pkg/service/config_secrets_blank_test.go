@@ -26,7 +26,7 @@ func leaf(t *testing.T, m map[string]any, path ...string) (string, bool) {
 }
 
 func TestBlankConfigSecrets(t *testing.T) {
-	t.Run("blanks the five allowlisted fields and reports changed", func(t *testing.T) {
+	t.Run("blanks the four allowlisted fields and the legacy wifi password", func(t *testing.T) {
 		in := `{
 			"wifi": {"ssid": "home", "password": "wifi-secret", "ap_password": "ap-secret"},
 			"mqtt": {"host": "broker", "port": 8883, "password": "mqtt-secret"},
@@ -444,6 +444,36 @@ func TestMaskedConfigEqual_NumbersCompareExactly(t *testing.T) {
 	} {
 		if !MaskedConfigEqual(written, served) {
 			t.Errorf("%s: want equal", name)
+		}
+	}
+}
+
+// A password inside a URL is blanked at rest like a password leaf, the user
+// name and the rest of the URL stay.
+func TestBlankConfigSecrets_URLCredentials(t *testing.T) {
+	out, changed, err := blankConfigSecrets(`{"ota":{"url":"https://user:hunter2@ota.example.org/fw.bin"},"device":{"name":"a"}}`)
+	if err != nil || !changed {
+		t.Fatalf("changed=%v err=%v, want the URL password blanked", changed, err)
+	}
+	if strings.Contains(out, "hunter2") || !strings.Contains(out, "https://user:@ota.example.org/fw.bin") {
+		t.Fatalf("blanked = %s", out)
+	}
+	same, changed, err := blankConfigSecrets(`{"ota":{"url":"https://ota.example.org/fw.bin"}}`)
+	if err != nil || changed || same != `{"ota":{"url":"https://ota.example.org/fw.bin"}}` {
+		t.Fatalf("a URL without credentials changed: %q %v %v", same, changed, err)
+	}
+}
+
+// An @ inside the password is blanked with it, an @ after the host is not.
+func TestBlankConfigSecrets_URLCredentialsAtSign(t *testing.T) {
+	for in, want := range map[string]string{
+		"mqtts://user:p@ss@host":           "mqtts://user:@host",
+		"https://user:secret@host/x?y=a@b": "https://user:@host/x?y=a@b",
+		"https://user:a@b@c@host#f@g":      "https://user:@host#f@g",
+	} {
+		out, changed, err := blankConfigSecrets(`{"ota":{"url":"` + in + `"}}`)
+		if err != nil || !changed || !strings.Contains(out, `"`+want+`"`) {
+			t.Errorf("%s: got %s changed=%v err=%v, want %s", in, out, changed, err, want)
 		}
 	}
 }

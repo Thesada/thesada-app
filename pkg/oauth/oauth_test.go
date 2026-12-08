@@ -288,6 +288,25 @@ func TestExchange_FallsBackToUserinfoForEmail(t *testing.T) {
 	}
 }
 
+// OIDC Core 5.3.2: userinfo is used only when its sub equals the id_token sub.
+func TestExchange_UserinfoSubjectMustMatch(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"other sub":   {"sub": "user-sub-456", "email": "other@example.com"},
+		"missing sub": {"email": "other@example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			idp := newFakeIDP(t)
+			claims := idp.baseClaims("n")
+			delete(claims, "email")
+			idp.userinfoBody = body
+			c, err := exchangeHelper(t, idp, claims, "n")
+			if err == nil || !strings.Contains(err.Error(), "userinfo subject") {
+				t.Fatalf("Exchange = %+v, %v, want a userinfo subject error", c, err)
+			}
+		})
+	}
+}
+
 func TestExchange_PropagatesTokenEndpointError(t *testing.T) {
 	idp := newFakeIDP(t)
 	p := loadTestProvider(t, idp)

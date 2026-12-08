@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,3 +31,14 @@ func (s *SecretService) PlantLegacyWifi(ctx context.Context, tenantID string, de
 
 // Rows returns the per-SSID and the bare legacy blob a mark holds, nil for no row.
 func (m WifiSecretMark) Rows() (blob, legacy []byte) { return m.blob, m.legacy }
+
+// TrendMetricsTTL is how long a tenant's cached trend rule metrics are trusted.
+const TrendMetricsTTL = trendMetricsTTL
+
+// SetTrendClock replaces the clock the trend rule cache reads, and returns a function
+// restoring the previous one.
+func SetTrendClock(f func() time.Time) func() {
+	prev := trendClock
+	trendClock = f
+	return func() { trendClock = prev }
+}

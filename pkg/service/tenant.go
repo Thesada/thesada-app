@@ -31,8 +31,8 @@ import (
 // it is cross-tenant by definition (0016 leaves it ungated). Every DB
 // method here is therefore a cross-tenant operation and runs under
 // db.WithAdminAudit on the BYPASSRLS pool so the access is audit-logged in
-// one place. CountMembers reads users + devices (which DO have RLS) across
-// the tenant boundary for the super-admin dashboard - same treatment.
+// one place. UsageAny reads users, devices, alerts and subscriptions (which DO
+// have RLS) across the tenant boundary for the super-admin pages - same treatment.
 type TenantService struct {
 	cfg     *config.Config
 	pools   db.Pools
@@ -233,55 +233,55 @@ func (s *TenantService) Create(slug, displayName string) (*Tenant, error) {
 	return &t, nil
 }
 
-// CountMembers returns (user_count, device_count) for a single tenant slug.
-// Used by the super-admin dashboard. Zero on empty tenant; errors propagate.
-// in: slug. out: user count, device count, error.
-func (s *TenantService) CountMembers(slug string) (int, int, error) {
-	ctx := context.Background()
-	var users, devices int
-	err := db.WithAdminAudit(ctx, s.pools.Admin, "tenant.count_members", func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx,
-			`SELECT count(*) FROM users WHERE tenant_id = $1`, slug).Scan(&users); err != nil {
+// TenantUsage is one tenant's counts on the admin pages.
+type TenantUsage struct {
+	Users        int
+	Devices      int
+	RecentAlerts int // stored in the last day
+	Subscribers  int // users with a subscription on an enabled, confirmed channel
+}
+
+// tenantUsageQuery counts every tenant at once, so the admin pages cost one round trip.
+const tenantUsageQuery = `
+	SELECT t.id, coalesce(uc.n, 0), coalesce(dc.n, 0), coalesce(ac.n, 0), coalesce(sc.n, 0)
+	FROM tenants t
+	LEFT JOIN (SELECT tenant_id, count(*) AS n FROM users GROUP BY tenant_id) uc ON uc.tenant_id = t.id
+	LEFT JOIN (SELECT tenant_id, count(*) AS n FROM devices GROUP BY tenant_id) dc ON dc.tenant_id = t.id
+	LEFT JOIN (SELECT dv.tenant_id, count(*) AS n FROM device_alerts al
+	           JOIN devices dv ON dv.id = al.device_pk
+	           WHERE al.received_at > now() - interval '24 hours'
+	           GROUP BY dv.tenant_id) ac ON ac.tenant_id = t.id
+	LEFT JOIN (SELECT u.tenant_id, count(DISTINCT s.user_id) AS n FROM alert_subscriptions s
+	           JOIN users u ON u.id = s.user_id
+	           JOIN notification_channels c ON c.id = s.channel_id AND c.enabled AND ` + channelConfirmedSQL + `
+	           WHERE ` + subCoversPaired + `
+	           GROUP BY u.tenant_id) sc ON sc.tenant_id = t.id`
+
+// UsageAny returns the usage counts of every tenant. Cross-tenant BY DESIGN,
+// callers must be behind RequireSuperAdmin.
+// in: ctx. out: usage by tenant slug, error.
+func (s *TenantService) UsageAny(ctx context.Context) (map[string]TenantUsage, error) {
+	out := map[string]TenantUsage{}
+	err := db.WithAdminAudit(ctx, s.pools.Admin, "tenant.usage", func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, tenantUsageQuery)
+		if err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx,
-			`SELECT count(*) FROM devices WHERE tenant_id = $1`, slug).Scan(&devices)
+		defer rows.Close()
+		for rows.Next() {
+			var slug string
+			var u TenantUsage
+			if err := rows.Scan(&slug, &u.Users, &u.Devices, &u.RecentAlerts, &u.Subscribers); err != nil {
+				return err
+			}
+			out[slug] = u
+		}
+		return rows.Err()
 	})
 	if err != nil {
-		return 0, 0, err
+		return nil, fmt.Errorf("tenant usage: %w", err)
 	}
-	return users, devices, nil
-}
-
-// CountRecentAlertsAny is how many alerts this tenant stored in the last day.
-// Cross-tenant BY DESIGN. Callers must be behind RequireSuperAdmin.
-// in: slug. out: count, error.
-func (s *TenantService) CountRecentAlertsAny(slug string) (int, error) {
-	ctx := context.Background()
-	var n int
-	err := db.WithAdminAudit(ctx, s.pools.Admin, "tenant.count_recent_alerts", func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			SELECT count(*) FROM device_alerts a
-			JOIN devices d ON d.id = a.device_pk
-			WHERE d.tenant_id = $1 AND a.received_at > now() - interval '24 hours'`, slug).Scan(&n)
-	})
-	return n, err
-}
-
-// CountSubscribersAny is how many of the tenant's users have an alert
-// subscription on an enabled channel. Cross-tenant BY DESIGN, behind RequireSuperAdmin.
-// in: slug. out: count, error.
-func (s *TenantService) CountSubscribersAny(slug string) (int, error) {
-	ctx := context.Background()
-	var n int
-	err := db.WithAdminAudit(ctx, s.pools.Admin, "tenant.count_subscribers", func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-			SELECT count(DISTINCT s.user_id) FROM alert_subscriptions s
-			JOIN users u ON u.id = s.user_id
-			JOIN notification_channels c ON c.id = s.channel_id AND c.enabled AND `+channelConfirmedSQL+`
-			WHERE u.tenant_id = $1 AND `+subCoversPaired, slug).Scan(&n)
-	})
-	return n, err
+	return out, nil
 }
 
 // DeleteAllowed is the guard Delete runs: the 'default' bootstrap tenant and

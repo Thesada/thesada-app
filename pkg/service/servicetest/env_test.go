@@ -71,8 +71,8 @@ func TestStart_FreshDatabaseEachCall(t *testing.T) {
 		`SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()`).Scan(&owner); err != nil {
 		t.Fatalf("read owner: %v", err)
 	}
-	if owner != "thesada_app" {
-		t.Errorf("database owner = %q, want thesada_app", owner)
+	if owner != MigrateRole {
+		t.Errorf("database owner = %q, want %s", owner, MigrateRole)
 	}
 	var acl, tmplACL *string
 	if err := env.Super.QueryRow(ctx, `
@@ -82,6 +82,50 @@ func TestStart_FreshDatabaseEachCall(t *testing.T) {
 	}
 	if tmplACL == nil || acl == nil || *acl != *tmplACL {
 		t.Errorf("database ACL = %s, want the template's %s", show(acl), show(tmplACL))
+	}
+}
+
+// TestStart_OwnDatabasePerCall: a second Start leaves the first one's database,
+// pools and rows alone, so tests on one shared container can run in parallel.
+// Each clone is dropped when its test ends.
+func TestStart_OwnDatabasePerCall(t *testing.T) {
+	ctx := context.Background()
+	var firstDB string
+	t.Run("both", func(t *testing.T) {
+		first := Start(t)
+		first.SeedTenant(t, "kept")
+		second := Start(t)
+
+		var n int
+		if err := first.Super.QueryRow(ctx, `SELECT count(*) FROM tenants WHERE id = 'kept'`).Scan(&n); err != nil {
+			t.Fatalf("first Start after a second Start: %v", err)
+		}
+		if n != 1 {
+			t.Errorf("first Start's tenant after a second Start = %d rows, want 1", n)
+		}
+		var secondDB string
+		if err := first.Super.QueryRow(ctx, `SELECT current_database()`).Scan(&firstDB); err != nil {
+			t.Fatal(err)
+		}
+		if err := second.Super.QueryRow(ctx, `SELECT current_database()`).Scan(&secondDB); err != nil {
+			t.Fatal(err)
+		}
+		if firstDB == secondDB {
+			t.Errorf("both Starts use database %q", firstDB)
+		}
+	})
+
+	admin, err := openDB(ctx, Start(t).BaseURL, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	var left int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_database WHERE datname = $1`, firstDB).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Errorf("database %q still exists after its test ended", firstDB)
 	}
 }
 

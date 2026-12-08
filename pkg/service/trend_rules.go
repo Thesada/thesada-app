@@ -148,12 +148,19 @@ type trendRow struct {
 }
 
 // EvaluateTrends checks one new numeric reading against the tenant's trend rules
-// and raises, re-raises or clears trend alerts. One query when nothing changes.
-// in: ctx, tenant, device pk, device id (for the message), metric, new value.
-// out: ids of alerts raised, for dispatch.
+// and raises, re-raises or clears trend alerts. One query when nothing changes,
+// none when no enabled rule of the tenant watches the metric.
+// in: ctx, tenant, device pk, metric, new value. out: ids of alerts raised, for dispatch.
 func (s *AlertService) EvaluateTrends(ctx context.Context, tenantID string, devicePk uuid.UUID, metric string, value float64) ([]int64, error) {
+	watched, err := s.trendRuleMetrics(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("trend evaluate: rule metrics: %w", err)
+	}
+	if _, ok := watched[metric]; !ok {
+		return nil, nil
+	}
 	var rows []trendRow
-	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
+	err = db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
 		rs, err := tx.Query(ctx, trendEvalQuery, tenantID, devicePk, metric)
 		if err != nil {
 			return err
@@ -202,6 +209,39 @@ func (s *AlertService) EvaluateTrends(ctx context.Context, tenantID string, devi
 	return raised, nil
 }
 
+// trendRuleMetrics returns the metrics the tenant's enabled trend rules watch,
+// from the cache while its entry is fresh.
+// in: ctx, tenant. out: metric set, error.
+func (s *AlertService) trendRuleMetrics(ctx context.Context, tenantID string) (map[string]struct{}, error) {
+	now := trendClock()
+	m, gen, ok := s.trendMetrics.get(tenantID, now)
+	if ok {
+		return m, nil
+	}
+	m = map[string]struct{}{}
+	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
+		rs, err := tx.Query(ctx, `SELECT DISTINCT metric FROM alert_rules
+			WHERE tenant_id = $1 AND kind = 'trend' AND enabled`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var metric string
+			if err := rs.Scan(&metric); err != nil {
+				return err
+			}
+			m[metric] = struct{}{}
+		}
+		return rs.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.trendMetrics.put(tenantID, gen, m, now)
+	return m, nil
+}
+
 // raiseTrend inserts one trend alert. Failures are logged, not returned, so one
 // bad rule does not hide the others.
 // in: ctx, tenant, device pk, metric, rule row, new value. out: alert id, ok.
@@ -222,8 +262,12 @@ func (s *AlertService) raiseTrend(ctx context.Context, tenantID string, devicePk
 	}
 	msg := fmt.Sprintf("%s %s %s in %s (%s to %s)", metric, verb,
 		fmtTrendNum(math.Abs(value-*r.past)), TrendWindowText(r.windowS), fmtTrendNum(*r.past), fmtTrendNum(value))
-	id, err := s.InsertAlert(ctx, tenantID, devicePk, r.severity, "trend."+metric, msg, raw)
+	id, err := s.insertTrendAlert(ctx, tenantID, devicePk, r.ruleID, r.severity, "trend."+metric, msg, raw)
 	if errors.Is(err, ErrDuplicateAlert) {
+		return 0, false
+	}
+	if errors.Is(err, errTrendOpen) {
+		slog.Debug("alert.trend.already_open", "tenant", tenantID, "rule", r.ruleID)
 		return 0, false
 	}
 	if err != nil {
@@ -232,6 +276,35 @@ func (s *AlertService) raiseTrend(ctx context.Context, tenantID string, devicePk
 	}
 	slog.Info("alert.trend.raised", "tenant", tenantID, "rule", r.ruleID, "alert_id", id)
 	return id, true
+}
+
+// errTrendOpen: another reading raised the rule's alert after this one read the state.
+var errTrendOpen = errors.New("trend alert already open")
+
+// insertTrendAlert inserts a rule's alert unless one is open for the device.
+// Two readings serialize on a device and rule lock, so the second sees the first's row.
+// in: ctx, tenant, device pk, rule id, severity, code, message, raw. out: id, errTrendOpen or InsertAlert's errors.
+func (s *AlertService) insertTrendAlert(ctx context.Context, tenantID string, devicePk, ruleID uuid.UUID, severity, code, message string, raw []byte) (int64, error) {
+	var id int64
+	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+			"trend_open:"+devicePk.String()+":"+ruleID.String()); err != nil {
+			return fmt.Errorf("trend open lock: %w", err)
+		}
+		var open bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM device_alerts
+			WHERE device_pk = $1 AND code LIKE 'trend.%' AND cleared_at IS NULL AND raw->>'rule' = $2)`,
+			devicePk, ruleID.String()).Scan(&open); err != nil {
+			return err
+		}
+		if open {
+			return errTrendOpen
+		}
+		var err error
+		id, err = s.insertAlertTx(ctx, tx, tenantID, devicePk, severity, code, message, raw)
+		return err
+	})
+	return id, err
 }
 
 // clearTrend marks one open trend alert finished.
@@ -316,6 +389,7 @@ func (s *AlertService) CreateTrendRule(ctx context.Context, tenantID string, r T
 			VALUES ($1, $2, 'trend', $3, $4, $5, $6, $7) RETURNING id`,
 			tenantID, r.DevicePK, r.Metric, r.Direction, r.Delta, r.WindowS, r.Severity).Scan(&id)
 	})
+	s.trendMetrics.drop(tenantID)
 	return id, err
 }
 
@@ -339,6 +413,7 @@ func (s *AlertService) TrendRuleDevice(ctx context.Context, tenantID string, id 
 // SetTrendRuleEnabled switches a rule on or off. Switching off clears its open alerts.
 // in: ctx, tenant, rule id, enabled. out: error.
 func (s *AlertService) SetTrendRuleEnabled(ctx context.Context, tenantID string, id uuid.UUID, enabled bool) error {
+	defer s.trendMetrics.drop(tenantID)
 	return db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE alert_rules SET enabled = $2 WHERE id = $1`, id, enabled)
 		if err != nil {
@@ -357,6 +432,7 @@ func (s *AlertService) SetTrendRuleEnabled(ctx context.Context, tenantID string,
 // DeleteTrendRule removes a rule and clears its open alerts. History stays.
 // in: ctx, tenant, rule id. out: error.
 func (s *AlertService) DeleteTrendRule(ctx context.Context, tenantID string, id uuid.UUID) error {
+	defer s.trendMetrics.drop(tenantID)
 	return db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
 		if err := clearRuleAlerts(ctx, tx, id); err != nil {
 			return err

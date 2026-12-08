@@ -303,11 +303,16 @@ func (c *Client) handleSensor(tenant, device, metric string, payload []byte, ret
 	}
 }
 
+// trendEvalTimeout bounds one reading's trend check, so a stalled database cannot pile up handlers.
+var trendEvalTimeout = 5 * time.Second
+
 // evaluateTrends runs the trend rules for one numeric reading and dispatches
 // what it raised, like handleAlert does for a device alert.
 // in: tenant, device id, device pk, metric, value. out: none (logs on error).
 func (c *Client) evaluateTrends(tenant, device string, devicePk uuid.UUID, metric string, value float64) {
-	ids, err := c.services.Alerts.EvaluateTrends(context.Background(), tenant, devicePk, metric, value)
+	ctx, cancel := context.WithTimeout(context.Background(), trendEvalTimeout)
+	defer cancel()
+	ids, err := c.services.Alerts.EvaluateTrends(ctx, tenant, devicePk, metric, value)
 	if err != nil {
 		slog.Error("trend evaluate failed", "tenant", tenant, "device", device, "metric", metric, "err", err)
 		return
