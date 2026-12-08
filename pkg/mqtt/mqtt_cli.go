@@ -331,6 +331,38 @@ func (c *Client) CLISend(ctx context.Context, topicPrefix, command, payload stri
 	return c.PublishRaw(CLICommandTopic(topicPrefix, command), env, 0, false)
 }
 
+// CLISendFor sends with CLISend when enveloped, else with CLISendRaw. Callers
+// pass service.FirmwareMeetsFloor for the device, so firmware below the floor
+// gets the raw payload it reads. in: ctx, enveloped, topicPrefix, command, payload. out: error.
+func (c *Client) CLISendFor(ctx context.Context, enveloped bool, topicPrefix, command, payload string) error {
+	if enveloped {
+		return c.CLISend(ctx, topicPrefix, command, payload)
+	}
+	return c.CLISendRaw(ctx, topicPrefix, command, payload)
+}
+
+// CLISendRaw is CLISend without the req_id envelope, for firmware below
+// service.MinFirmwareVersion, which runs an envelope as a literal argument.
+// An empty payload goes out as "{}". Same lock and deadline rules as CLISend.
+// in: ctx, topicPrefix, command, payload. out: error.
+func (c *Client) CLISendRaw(ctx context.Context, topicPrefix, command, payload string) error {
+	if c.c == nil || !c.c.IsConnected() {
+		return errors.New("mqtt client not connected")
+	}
+	lock := c.cliLockFor(topicPrefix)
+	if err := lock.lockCtx(ctx); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if payload == "" {
+		payload = "{}"
+	}
+	return c.PublishRaw(CLICommandTopic(topicPrefix, command), []byte(payload), 0, false)
+}
+
 // CLIRequestRaw sends a CLI command with a raw byte payload, used for the
 // fs.write and fs.append chunks. Firmware would unwrap an envelope here too,
 // but JSON escaping grows a 3900-byte chunk past the device input buffer and

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	paho "github.com/eclipse/paho.mqtt.golang"
+
 	"thesada.app/app/pkg/mqtt/mqtttest"
 	"thesada.app/app/pkg/service/servicetest"
 )
@@ -97,5 +99,52 @@ func TestCLISend_DeadlineSpentInLockQueueSendsNothing(t *testing.T) {
 	}
 	if n := fd.Calls("restart"); n != 1 {
 		t.Fatalf("control: restart calls = %d, want 1", n)
+	}
+}
+
+func TestCLISendRaw_SendsPayloadUnwrapped(t *testing.T) {
+	t.Parallel()
+	env := servicetest.Start(t)
+	broker := mqtttest.StartMosquitto(t)
+	c := startBrokerClient(t, env, broker)
+
+	const tenant = "clisend3"
+	env.SeedTenant(t, tenant)
+	if err := env.Services.Tenants.Refresh(); err != nil {
+		t.Fatalf("refresh tenant slugs: %v", err)
+	}
+	prefix := "thesada/" + tenant + "/dev1"
+	// A plain subscriber sees the wire bytes: the fake device would unwrap an envelope.
+	got := make(chan string, 2)
+	sniff := paho.NewClient(paho.NewClientOptions().AddBroker(broker).SetClientID("clisend3-sniff"))
+	if tok := sniff.Connect(); tok.Wait() && tok.Error() != nil {
+		t.Fatalf("sniffer connect: %v", tok.Error())
+	}
+	defer sniff.Disconnect(100)
+	for _, cmd := range []string{"config.set", "restart"} {
+		if tok := sniff.Subscribe(CLICommandTopic(prefix, cmd), 0, func(_ paho.Client, m paho.Message) {
+			got <- string(m.Payload())
+		}); tok.Wait() && tok.Error() != nil {
+			t.Fatalf("subscribe %s: %v", cmd, tok.Error())
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, tc := range []struct{ cmd, payload, want string }{
+		{"config.set", "mqtt.port 1883", "mqtt.port 1883"},
+		{"restart", "", "{}"},
+	} {
+		if err := c.CLISendRaw(ctx, prefix, tc.cmd, tc.payload); err != nil {
+			t.Fatalf("CLISendRaw %s: %v", tc.cmd, err)
+		}
+		select {
+		case raw := <-got:
+			if raw != tc.want {
+				t.Fatalf("%s payload = %q, want %q", tc.cmd, raw, tc.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s never reached the broker", tc.cmd)
+		}
 	}
 }

@@ -182,7 +182,7 @@ func ownerCertClear(ctx context.Context, s *Server, device *service.Device) bool
 	}
 	topic := mqtt.CLICommandTopic(*device.MQTTTopicPrefix, "cert.clear")
 	sendCtx, sendCancel := context.WithTimeout(ctx, cliSendTimeout)
-	err := s.mqtt.CLISend(sendCtx, *device.MQTTTopicPrefix, "cert.clear", "")
+	err := s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), *device.MQTTTopicPrefix, "cert.clear", "")
 	sendCancel()
 	if err != nil {
 		slog.Warn("device.revoke.cert_clear_failed", "device", device.ID, "topic", topic, "err", err)

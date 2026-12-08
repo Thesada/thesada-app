@@ -522,7 +522,7 @@ func (s *Server) handleAdminDevicePairIssue(w http.ResponseWriter, r *http.Reque
 	// effort fire-and-forget: device reboots before any response.
 	restartTopic := mqtt.CLICommandTopic(topicPrefix, "restart")
 	sendCtx, sendCancel := context.WithTimeout(finalizeCtx, cliSendTimeout)
-	perr := s.mqtt.CLISend(sendCtx, topicPrefix, "restart", "")
+	perr := s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), topicPrefix, "restart", "")
 	sendCancel()
 	if perr != nil {
 		slog.Warn("pair issue: cli/restart publish failed",

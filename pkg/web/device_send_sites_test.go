@@ -96,6 +96,53 @@ func TestDeviceSendSitesAreAudited(t *testing.T) {
 	}
 }
 
+// TestCLISendForPassesFirmwareFloor keeps the payload form tied to the device:
+// firmware below the floor runs an envelope as a literal argument.
+func TestCLISendForPassesFirmwareFloor(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := c.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "CLISendFor" {
+				return true
+			}
+			calls++
+			ok = false
+			if len(c.Args) > 1 {
+				if arg, isCall := c.Args[1].(*ast.CallExpr); isCall {
+					if fn, isSel := arg.Fun.(*ast.SelectorExpr); isSel {
+						pkg, isIdent := fn.X.(*ast.Ident)
+						ok = isIdent && pkg.Name == "service" && fn.Sel.Name == "FirmwareMeetsFloor"
+					}
+				}
+			}
+			if !ok {
+				t.Errorf("%s: CLISendFor must pass service.FirmwareMeetsFloor(device.FirmwareVersion) as enveloped", fset.Position(c.Pos()))
+			}
+			return true
+		})
+	}
+	if calls == 0 {
+		t.Fatal("no CLISendFor calls found; the parser no longer matches the code")
+	}
+}
+
 // rawPublishSites may call mqtt.PublishRaw. Every other send to a device goes
 // through a pkg/mqtt CLI call that holds the per-device lock. The MQTT shell
 // publishes verbatim to any topic under the tenant tree.

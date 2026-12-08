@@ -172,7 +172,7 @@ func (s *Server) bulkOTACheck(w http.ResponseWriter, r *http.Request) {
 		topicPrefix := s.deviceTopicPrefix(device)
 		cmdTopic := mqtt.CLICommandTopic(topicPrefix, "ota.check")
 		sendCtx, sendCancel := context.WithTimeout(r.Context(), cliSendTimeout)
-		err = s.mqtt.CLISend(sendCtx, topicPrefix, "ota.check", "--force")
+		err = s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), topicPrefix, "ota.check", "--force")
 		sendCancel()
 		s.releaseDeviceWrite(device.ID, claim)
 		if errors.Is(err, mqtt.ErrPublishTimeout) {
@@ -504,12 +504,12 @@ const auditTimeout = 10 * time.Second
 // access to flip the port back; with all three steps the recovery is
 // fully hands-off.
 //
-// pub() sends through CLISend, which wraps every command in the req_id
-// envelope, so no payload goes out empty. SIM7080G modem-native MQTT
+// pub() sends through CLISendFor: the req_id envelope from firmware 1.4.5 on,
+// the raw payload below it with an empty one sent as "{}", so no payload goes out empty. SIM7080G modem-native MQTT
 // silently drops +SMSUB: URCs for zero-length payloads on firmware
 // revision 1951B17 and other pre-LR8.02 revisions.
 //
-// in: ctx, server, device pointer (only MQTTTopicPrefix is used), op
+// in: ctx, server, device pointer (MQTTTopicPrefix and FirmwareVersion are read), op
 // label for slog ("device delete" / "bulk delete" / "tenant delete"), recovery path usable
 // (from recoveryPath; the caller already passed destructiveAllowed). out: none.
 //
@@ -533,7 +533,7 @@ func preemptiveCertClear(ctx context.Context, s *Server, device *service.Device,
 	pub := func(cmd string, payload string) bool {
 		topic := mqtt.CLICommandTopic(prefix, cmd)
 		sendCtx, sendCancel := context.WithTimeout(ctx, cliSendTimeout)
-		perr := s.mqtt.CLISend(sendCtx, prefix, cmd, payload)
+		perr := s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), prefix, cmd, payload)
 		sendCancel()
 		if perr != nil {
 			slog.Warn(op+": pre-emptive "+cmd+" publish failed",

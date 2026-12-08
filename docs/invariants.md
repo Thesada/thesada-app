@@ -1818,10 +1818,15 @@ never has its command land later (`cli_lock_wait_integration_test.go`).
 
 A command whose reply may never come (pair restart, bulk `ota.check
 --force`, the pre-emptive port flip, `cert.clear` and restart, owner
-revoke `cert.clear`) goes through `CLISend`: it takes the same mutex for
-the publish, sends the req_id envelope and does not wait. Its late reply
-carries its own req_id, so a same-command request after it does not take
-it (`TestCLISend_*`). `pkg/web` calls `PublishRaw` only from the
+revoke `cert.clear`) goes through `CLISendFor`: it takes the same mutex
+for the publish and does not wait. From firmware 1.4.5
+(`service.MinFirmwareVersion`) it sends the req_id envelope, so its late
+reply carries its own req_id and a same-command request after it does not
+take it (`TestCLISend_*`). Below the floor, or with an unknown version, it
+sends the raw payload (`{}` when empty), because that firmware runs an
+envelope as a literal argument. That reply correlates on the command name
+only (`TestCLISendRaw_*`). Every web call passes
+`service.FirmwareMeetsFloor` for the device (`TestCLISendForPassesFirmwareFloor`). `pkg/web` calls `PublishRaw` only from the
 super-admin MQTT shell, which publishes verbatim to any topic under the
 tenant tree and takes no lock (`TestDeviceSendsHoldTheCLILock`).
 
