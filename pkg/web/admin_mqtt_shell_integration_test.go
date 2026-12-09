@@ -161,7 +161,7 @@ func TestAdminMqttShell(t *testing.T) {
 		pub("elsewhere/x")
 		await(t, c, "error", "topic must start with thesada/")
 
-		for i := 0; i < adminMqttPublishMax+5; i++ {
+		for range adminMqttPublishMax + 5 {
 			pub("thesada/shell/dev/cli/x")
 		}
 		await(t, c, "error", "rate limit")
@@ -225,7 +225,7 @@ func TestAdminMqttShell(t *testing.T) {
 			t.Fatalf("dial: %v", err)
 		}
 		n := adminMqttAuditCap + 1
-		for i := 0; i < n; i++ {
+		for i := range n {
 			p := fmt.Sprintf("thesada/cap/%d/#", i)
 			if err := c.WriteJSON(adminMqttInboundMsg{Type: "subscribe", Pattern: p}); err != nil {
 				t.Fatal(err)

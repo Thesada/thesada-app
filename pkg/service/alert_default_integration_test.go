@@ -201,11 +201,9 @@ func TestDefaultSubscriptionOnPairing(t *testing.T) {
 		errs := make(chan error, 6)
 		for i := range 6 {
 			pk := mustUpsert(t, dev, tn, fmt.Sprintf("dsub-race-%d", i), "", "", "", "")
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				errs <- certs.Issue(ctx, tn, pk, fmt.Sprintf("dsub-r%d", i), fmt.Sprintf("dsub-rcn%d", i), nb, na, pem)
-			}()
+			})
 		}
 		wg.Wait()
 		close(errs)

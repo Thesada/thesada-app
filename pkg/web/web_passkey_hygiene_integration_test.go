@@ -33,7 +33,7 @@ func passkeyWebAccount(t *testing.T, env *servicetest.Env, tenant, email string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, token, _, err := auth.BeginPasskeyRegistration(tenant, u)
+	opts, token, _, _, err := auth.BeginPasskeyRegistration(tenant, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestPasskeyWeb_BeginLogsTheRealFromState(t *testing.T) {
 		t.Fatalf("begin = %d %s", rec.Code, rec.Body.String())
 	}
 	var line string
-	for _, l := range strings.Split(logs.String(), "\n") {
+	for l := range strings.SplitSeq(logs.String(), "\n") {
 		if strings.Contains(l, "auth.passkey.state_change") && strings.Contains(l, "to=pending") {
 			line = l
 		}
@@ -216,7 +216,7 @@ func TestTOTPWeb_RateLimitedSubmitSkipsTheLookup(t *testing.T) {
 	passkeyWebAccount(t, env, "pkw-429", "cap429@a.test")
 	pending := cookieNamed(t, postLogin(t, srv, "cap429@a.test", "correct-horse"), totpPendingCookie)
 	var last *httptest.ResponseRecorder
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		last = postTOTP(t, srv, pending, "000000", "")
 		if last.Code == http.StatusTooManyRequests {
 			break

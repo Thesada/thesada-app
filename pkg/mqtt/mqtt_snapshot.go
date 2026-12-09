@@ -285,7 +285,7 @@ func validSnapshotContent(path, content string) bool {
 		if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
 			return false
 		}
-		var probe map[string]interface{}
+		var probe map[string]any
 		return json.Unmarshal([]byte(trimmed), &probe) == nil
 	}
 	if strings.HasSuffix(path, ".lua") {

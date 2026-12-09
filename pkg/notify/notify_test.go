@@ -88,7 +88,7 @@ func TestRequestLoginLink_RateLimitIsSilent(t *testing.T) {
 	mail := &fakeMail{}
 	accounts := &fakeAccounts{user: &service.User{ID: uuid.New(), Email: "ada@example.com"}}
 	m := New(accounts, mail, "https://app.example")
-	for i := 0; i < maxPerIP+2; i++ {
+	for range maxPerIP + 2 {
 		if err := m.RequestLoginLink("ada@example.com", "192.0.2.9"); err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestRequestLoginLink_OtherClientStillSends(t *testing.T) {
 	mail := &fakeMail{}
 	accounts := &fakeAccounts{user: &service.User{ID: uuid.New(), Email: "ada@example.com"}}
 	m := New(accounts, mail, "https://app.example")
-	for i := 0; i < maxPerIP; i++ {
+	for range maxPerIP {
 		if err := m.RequestLoginLink("ada@example.com", "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
@@ -119,12 +119,12 @@ func TestRequestLoginLink_OverQuotaClientDoesNotSpendOtherAddresses(t *testing.T
 	mail := &fakeMail{}
 	accounts := &fakeAccounts{user: &service.User{ID: uuid.New(), Email: "ada@example.com"}}
 	m := New(accounts, mail, "https://app.example")
-	for i := 0; i < maxPerIP; i++ {
+	for range maxPerIP {
 		if err := m.RequestLoginLink("ada@example.com", "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < maxPerEmail+2; i++ {
+	for range maxPerEmail + 2 {
 		if err := m.RequestLoginLink("other@example.com", "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
@@ -142,9 +142,9 @@ func TestRequestLoginLink_AddressCapStopsDistributedSends(t *testing.T) {
 	accounts := &fakeAccounts{user: &service.User{ID: uuid.New(), Email: "ada@example.com"}}
 	m := New(accounts, mail, "https://app.example")
 	clients := maxPerEmail / maxPerIP
-	for n := 0; n < clients; n++ {
+	for n := range clients {
 		ip := fmt.Sprintf("192.0.2.%d", n+1)
-		for i := 0; i < maxPerIP; i++ {
+		for range maxPerIP {
 			if err := m.RequestLoginLink("ada@example.com", ip); err != nil {
 				t.Fatal(err)
 			}
@@ -163,15 +163,15 @@ func TestRequestLoginLink_AddressCapDoesNotSpendClientBudget(t *testing.T) {
 	accounts := &fakeAccounts{user: &service.User{ID: uuid.New(), Email: "ada@example.com"}}
 	m := New(accounts, mail, "https://app.example")
 	clients := maxPerEmail / maxPerIP
-	for n := 0; n < clients; n++ {
+	for n := range clients {
 		ip := fmt.Sprintf("192.0.2.%d", n+1)
-		for i := 0; i < maxPerIP; i++ {
+		for range maxPerIP {
 			if err := m.RequestLoginLink("ada@example.com", ip); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	for i := 0; i < maxPerIP; i++ {
+	for range maxPerIP {
 		if err := m.RequestLoginLink("ada@example.com", "198.51.100.9"); err != nil {
 			t.Fatal(err)
 		}
@@ -188,26 +188,24 @@ func TestRequestLoginLink_ParallelBurstDoesNotSpendAddress(t *testing.T) {
 	mail := &fakeMail{}
 	accounts := &fakeAccounts{user: &service.User{ID: uuid.New(), Email: "ada@example.com"}}
 	m := New(accounts, mail, "https://app.example")
-	for i := 0; i < maxPerIP-1; i++ {
+	for range maxPerIP - 1 {
 		if err := m.RequestLoginLink("other@example.com", "192.0.2.1"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var wg sync.WaitGroup
-	for i := 0; i < maxPerEmail; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range maxPerEmail {
+		wg.Go(func() {
 			if err := m.RequestLoginLink("ada@example.com", "192.0.2.1"); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if mail.sends != maxPerIP {
 		t.Fatalf("sends after burst = %d, want %d", mail.sends, maxPerIP)
 	}
-	for i := 0; i < maxPerIP; i++ {
+	for range maxPerIP {
 		if err := m.RequestLoginLink("ada@example.com", "192.0.2.2"); err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +220,7 @@ func TestAsync_BoundsInFlightAndDrains(t *testing.T) {
 	release := make(chan struct{})
 	var mu sync.Mutex
 	started := 0
-	for i := 0; i < maxInFlight+5; i++ {
+	for range maxInFlight + 5 {
 		m.async("login_link", "a@example.com", func() error {
 			mu.Lock()
 			started++
@@ -250,7 +248,7 @@ func TestRequestLoginLink_StalledDatabaseReleasesTheSlot(t *testing.T) {
 	t.Cleanup(func() { linkDBTimeout = orig })
 	linkDBTimeout = 50 * time.Millisecond
 	m := New(&fakeAccounts{stall: true}, &fakeMail{}, "https://app.example")
-	for i := 0; i < maxInFlight; i++ {
+	for i := range maxInFlight {
 		m.RequestLoginLinkAsync(fmt.Sprintf("u%d@example.com", i), fmt.Sprintf("192.0.2.%d", i))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

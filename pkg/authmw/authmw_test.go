@@ -225,7 +225,7 @@ func TestEffectiveTenantID(t *testing.T) {
 		{"regular user", newSession(false, nil), "acme"},
 		{"super admin no impersonate", newSession(true, nil), "acme"},
 		{"super admin impersonating", newSession(true, &other), "other-tenant"},
-		{"super admin empty impersonate string", newSession(true, ptr("")), "acme"},
+		{"super admin empty impersonate string", newSession(true, new("")), "acme"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -239,8 +239,6 @@ func TestEffectiveTenantID(t *testing.T) {
 		})
 	}
 }
-
-func ptr(s string) *string { return &s }
 
 // A logged-out claim scan keeps its path and query as the vetted return target.
 func TestLoginURL_KeepsSafeReturnTarget(t *testing.T) {

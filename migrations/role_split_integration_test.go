@@ -36,6 +36,11 @@ func assertRuntimeRoleShape(t *testing.T, super *db.Pool, baseURL string) {
 			`SELECT has_table_privilege('thesada_app_admin', 'admin_audit', 'DELETE')`, false},
 		{"thesada_app writes devices",
 			`SELECT has_table_privilege('thesada_app', 'devices', 'SELECT, INSERT, UPDATE, DELETE')`, true},
+		{"thesada_app reads the tombstone serial, the ON CONFLICT arbiter of the device delete",
+			`SELECT has_column_privilege('thesada_app', 'device_cert_serial_tombstones', 'serial_hex', 'SELECT')`, true},
+		{"thesada_app reads no other tombstone column",
+			`SELECT has_column_privilege('thesada_app', 'device_cert_serial_tombstones', 'pubkey_hex', 'SELECT')
+			     OR has_column_privilege('thesada_app', 'device_cert_serial_tombstones', 'device_id', 'SELECT')`, false},
 		{"thesada_app reads the hourly cagg",
 			`SELECT has_table_privilege('thesada_app', 'device_telemetry_hourly', 'SELECT')`, true},
 		{"thesada_app owns nothing",
@@ -56,6 +61,8 @@ func assertRuntimeRoleShape(t *testing.T, super *db.Pool, baseURL string) {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
+
+	assertGrantIntent(t, super, baseURL)
 
 	// The privilege check above is the catalog view. This is the statement itself.
 	app := servicetest.OpenAs(t, baseURL, "thesada_app")
@@ -125,5 +132,61 @@ func TestRuntimeRole_UpgradeFromRuntimeOwnedSchema(t *testing.T) {
 		INSERT INTO device_telemetry (device_pk, metric, value_num, received_at)
 		SELECT id, 'temp', 2, now() - interval '30 days' FROM devices`); err != nil {
 		t.Errorf("insert into a new chunk as thesada_app: %v", err)
+	}
+}
+
+// assertGrantIntent checks thesada_app holds exactly what the migrations before
+// the role split granted it, and gets nothing on a table created after them.
+// in: testing.T, superuser pool, base URL. out: none, t.Error per drift.
+func assertGrantIntent(t *testing.T, super *db.Pool, baseURL string) {
+	t.Helper()
+	ctx := context.Background()
+	intent, err := migrations.AppGrantIntent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intent) == 0 {
+		t.Fatal("no grant intent found before the role split, the scan is broken")
+	}
+	held := map[string]map[string]bool{}
+	for o, g := range intent {
+		held[o] = map[string]bool{}
+		q := `SELECT has_table_privilege('thesada_app', $1, $2)`
+		if g.Sequence {
+			q = `SELECT has_sequence_privilege('thesada_app', $1, $2)`
+		}
+		for _, p := range g.Privileges() {
+			var on bool
+			if err := super.QueryRow(ctx, q, o, p).Scan(&on); err != nil {
+				t.Fatalf("%s %s: %v", o, p, err)
+			}
+			held[o][p] = on
+		}
+	}
+	for _, d := range migrations.GrantDrift(intent, held) {
+		t.Errorf("thesada_app %s differs from the grant before the role split", d)
+	}
+
+	migrator := servicetest.OpenAs(t, baseURL, servicetest.MigrateRole)
+	if _, err := migrator.Exec(ctx, `CREATE TABLE grant_probe (id bigserial PRIMARY KEY)`); err != nil {
+		t.Fatalf("create probe table as %s: %v", servicetest.MigrateRole, err)
+	}
+	defer func() {
+		if _, err := migrator.Exec(ctx, `DROP TABLE grant_probe`); err != nil {
+			t.Errorf("drop probe table: %v", err)
+		}
+	}()
+	var leaked bool
+	if err := super.QueryRow(ctx, `
+		SELECT has_table_privilege('thesada_app', 'grant_probe', 'SELECT')
+		    OR has_table_privilege('thesada_app', 'grant_probe', 'INSERT')
+		    OR has_table_privilege('thesada_app', 'grant_probe', 'UPDATE')
+		    OR has_table_privilege('thesada_app', 'grant_probe', 'DELETE')
+		    OR has_sequence_privilege('thesada_app', 'grant_probe_id_seq', 'USAGE')
+		    OR has_sequence_privilege('thesada_app', 'grant_probe_id_seq', 'UPDATE')`).Scan(&leaked); err != nil {
+		t.Fatalf("probe privileges: %v", err)
+	}
+	if leaked {
+		t.Error("thesada_app holds privileges on a table created after the migrations, want an explicit GRANT only")
 	}
 }

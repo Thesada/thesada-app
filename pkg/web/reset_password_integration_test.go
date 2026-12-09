@@ -36,7 +36,7 @@ func TestResetPasswordWeb_ConcurrentPostsHaveOneWinner(t *testing.T) {
 	locs := make([]string, racers)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for i := 0; i < racers; i++ {
+	for i := range racers {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -51,7 +51,7 @@ func TestResetPasswordWeb_ConcurrentPostsHaveOneWinner(t *testing.T) {
 	wg.Wait()
 
 	winner := -1
-	for i := 0; i < racers; i++ {
+	for i := range racers {
 		if codes[i] == http.StatusFound && locs[i] == "/login" {
 			if winner >= 0 {
 				t.Fatalf("racers %d and %d both reset the password (codes %v)", winner, i, codes)

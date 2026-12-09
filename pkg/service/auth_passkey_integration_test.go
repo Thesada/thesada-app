@@ -22,9 +22,12 @@ func enrollPasskey(t *testing.T, auth *service.AuthService, tenant string, u *se
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, token, _, err := auth.BeginPasskeyRegistration(tenant, u)
+	opts, token, _, held, err := auth.BeginPasskeyRegistration(tenant, u)
 	if err != nil {
 		t.Fatalf("BeginPasskeyRegistration: %v", err)
+	}
+	if want, err := auth.ListPasskeys(tenant, u.ID); err != nil || held != len(want) {
+		t.Fatalf("keys held at begin = %d, want %d (%v)", held, len(want), err)
 	}
 	resp, err := key.Register(opts)
 	if err != nil {
@@ -130,9 +133,12 @@ func TestPasskey_EnrollLoginReplayRemove(t *testing.T) {
 	})
 
 	t.Run("a second key cannot be the same credential", func(t *testing.T) {
-		opts, token, _, err := auth.BeginPasskeyRegistration(tenant, u)
+		opts, token, _, held, err := auth.BeginPasskeyRegistration(tenant, u)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if held != 1 {
+			t.Fatalf("keys held at begin = %d, want 1", held)
 		}
 		resp, _ := key.Register(opts)
 		if err := auth.FinishPasskeyRegistration(tenant, u, token, "dup", resp); !errors.Is(err, service.ErrBadCredentials) {

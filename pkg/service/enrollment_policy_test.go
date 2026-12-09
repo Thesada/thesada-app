@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-func ptr(t time.Time) *time.Time { return &t }
-
 // --- HashClaimToken / ClaimTokenMatches -------------------------------------
 
 func TestHashClaimTokenIsStableAndHex(t *testing.T) {
@@ -65,18 +63,18 @@ func TestClaimTokenMatchesRejectsPresentedHash(t *testing.T) {
 
 func TestChallengeUsableAcceptsFreshChallenge(t *testing.T) {
 	now := time.Now()
-	if !ChallengeUsable("nonce", ptr(now.Add(time.Minute)), now) {
+	if !ChallengeUsable("nonce", new(now.Add(time.Minute)), now) {
 		t.Fatal("unexpired challenge must be usable")
 	}
 }
 
 func TestChallengeUsableRejectsExpired(t *testing.T) {
 	now := time.Now()
-	if ChallengeUsable("nonce", ptr(now.Add(-time.Second)), now) {
+	if ChallengeUsable("nonce", new(now.Add(-time.Second)), now) {
 		t.Fatal("expired challenge must be rejected")
 	}
 	// Exactly at expiry is expired: the boundary fails closed.
-	if ChallengeUsable("nonce", ptr(now), now) {
+	if ChallengeUsable("nonce", new(now), now) {
 		t.Fatal("challenge at its expiry instant must be rejected")
 	}
 }
@@ -84,7 +82,7 @@ func TestChallengeUsableRejectsExpired(t *testing.T) {
 // A consumed challenge is cleared, which is what makes the nonce single-use.
 func TestChallengeUsableRejectsConsumed(t *testing.T) {
 	now := time.Now()
-	if ChallengeUsable("", ptr(now.Add(time.Minute)), now) {
+	if ChallengeUsable("", new(now.Add(time.Minute)), now) {
 		t.Fatal("cleared challenge must be rejected")
 	}
 	if ChallengeUsable("nonce", nil, now) {
@@ -103,7 +101,7 @@ func TestProofAllowedPermitsRetryBeforeDelivery(t *testing.T) {
 
 // The one-shot rule: a leaked claim token must not be redeemable twice.
 func TestProofAllowedRefusesAfterDelivery(t *testing.T) {
-	if ProofAllowed(ptr(time.Now())) {
+	if ProofAllowed(new(time.Now())) {
 		t.Fatal("proof must be refused once a cert has been delivered")
 	}
 }
@@ -259,13 +257,13 @@ func TestClaimTokenFrozenAfterProof(t *testing.T) {
 
 func TestDeliverAllowedRequiresVerifiedAndClaimed(t *testing.T) {
 	now := time.Now()
-	if !DeliverAllowed(ptr(now), ptr(now), nil) {
+	if !DeliverAllowed(new(now), new(now), nil) {
 		t.Fatal("verified and claimed must be deliverable")
 	}
-	if DeliverAllowed(nil, ptr(now), nil) {
+	if DeliverAllowed(nil, new(now), nil) {
 		t.Fatal("unverified must not be deliverable - no proof of key possession")
 	}
-	if DeliverAllowed(ptr(now), nil, nil) {
+	if DeliverAllowed(new(now), nil, nil) {
 		t.Fatal("unclaimed must not be deliverable - no human authorised it")
 	}
 	if DeliverAllowed(nil, nil, nil) {
@@ -276,7 +274,7 @@ func TestDeliverAllowedRequiresVerifiedAndClaimed(t *testing.T) {
 // One-shot: the second poll after a successful delivery gets nothing.
 func TestDeliverAllowedRefusesSecondDelivery(t *testing.T) {
 	now := time.Now()
-	if DeliverAllowed(ptr(now), ptr(now), ptr(now)) {
+	if DeliverAllowed(new(now), new(now), new(now)) {
 		t.Fatal("a delivered cert must not be delivered again")
 	}
 }
@@ -290,14 +288,14 @@ func TestClaimAllowedRequiresVerified(t *testing.T) {
 	if ClaimAllowed(nil, nil) {
 		t.Fatal("unverified enrollment must not be claimable")
 	}
-	if !ClaimAllowed(ptr(now), nil) {
+	if !ClaimAllowed(new(now), nil) {
 		t.Fatal("verified and unclaimed must be claimable")
 	}
 }
 
 func TestClaimAllowedIsFirstClaimWins(t *testing.T) {
 	now := time.Now()
-	if ClaimAllowed(ptr(now), ptr(now)) {
+	if ClaimAllowed(new(now), new(now)) {
 		t.Fatal("an already claimed enrollment must not be claimable again")
 	}
 }

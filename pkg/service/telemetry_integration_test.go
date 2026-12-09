@@ -67,7 +67,7 @@ func TestTelemetryService(t *testing.T) {
 
 	t.Run("RecentTelemetry_limit_and_metric_filter", func(t *testing.T) {
 		pk := mustUpsert(t, dev, tA, "tel-dev-recent", "", "", "", "")
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			if _, err := tel.RecordTelemetry(ctx, tA, pk, "rssi", num(float64(-40-i)), "", []byte("x")); err != nil {
 				t.Fatalf("record %d: %v", i, err)
 			}
@@ -165,7 +165,7 @@ func TestTelemetryService(t *testing.T) {
 
 	t.Run("DeleteSensorTelemetry", func(t *testing.T) {
 		pk := mustUpsert(t, dev, tA, "tel-dev-del", "", "", "", "")
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			if _, err := tel.RecordTelemetry(ctx, tA, pk, "doomed", num(1), "", []byte("x")); err != nil {
 				t.Fatalf("record: %v", err)
 			}

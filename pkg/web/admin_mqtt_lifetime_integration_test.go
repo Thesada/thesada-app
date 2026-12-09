@@ -131,7 +131,7 @@ func TestAdminMqttShell_WriterExitReleasesReader(t *testing.T) {
 	// Stop reading. Big payloads stall the writer in a socket write, then
 	// fill the outbound queue behind it.
 	payload := []byte(strings.Repeat("x", 64<<10))
-	for i := 0; i < 2*adminMqttMaxBuffer; i++ {
+	for range 2 * adminMqttMaxBuffer {
 		if err := sh.s.mqtt.PublishRaw("thesada/stall/x", payload, 0, false); err != nil {
 			t.Fatal(err)
 		}

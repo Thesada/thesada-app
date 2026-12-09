@@ -270,20 +270,20 @@ func (s *Server) routes() {
 
 // render executes a page with 200. See renderStatus.
 // in: writer, request, page, data. out: HTML response.
-func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, data map[string]interface{}) {
+func (s *Server) render(w http.ResponseWriter, r *http.Request, page string, data map[string]any) {
 	s.renderStatus(w, r, http.StatusOK, page, data)
 }
 
 // renderStatus executes a parsed page template, injecting auth context into
 // data. in: writer, request, status, page filename, template data. out: HTML response.
-func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int, page string, data map[string]interface{}) {
+func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int, page string, data map[string]any) {
 	t, ok := s.templates[page]
 	if !ok {
 		http.Error(w, "template not found: "+page, http.StatusInternalServerError)
 		return
 	}
 	if data == nil {
-		data = map[string]interface{}{}
+		data = map[string]any{}
 	}
 	if _, set := data["AppVersion"]; !set {
 		data["AppVersion"] = buildinfo.Version

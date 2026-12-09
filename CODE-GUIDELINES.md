@@ -315,7 +315,7 @@ compile from user data).
 
 ### Every goroutine has a clear lifecycle
 
-- Started where? (`web.New`, `mustStartMQTT`, `cmd/main.go`).
+- Started where? (`web.New`, `mustStartMQTT`, `cmd/thesada-app/main.go`).
 - Stopped how? (context cancel, channel close, sentinel value).
 - What happens if it panics? (recover? crash the binary? log + exit?).
 

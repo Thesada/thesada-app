@@ -389,10 +389,7 @@ func (fd *FakeDevice) ServeChunkedFile(path, content string, chunkSize int) {
 		if offset > len(content) {
 			offset = len(content)
 		}
-		end := offset + chunkSize
-		if end > len(content) {
-			end = len(content)
-		}
+		end := min(offset+chunkSize, len(content))
 		chunk := content[offset:end]
 		length := len(chunk)
 		total := len(content)

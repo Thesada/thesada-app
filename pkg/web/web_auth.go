@@ -16,7 +16,7 @@ import (
 // handleLoginForm renders the email/password + magic link login form.
 // in: writer, request. out: HTML form.
 func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
-	data := map[string]interface{}{"ReturnTo": safeReturn(r.URL.Query().Get("rt"), "")}
+	data := map[string]any{"ReturnTo": safeReturn(r.URL.Query().Get("rt"), "")}
 	if provs, err := s.services.OAuth.ListEnabledProvidersForLogin(r.Context()); err == nil && len(provs) > 0 {
 		data["OAuthProviders"] = provs
 	}
@@ -35,7 +35,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	password := r.PostFormValue("password")
 	rt := safeReturn(r.PostFormValue("rt"), "")
 	if email == "" {
-		s.render(w, r, "login.html", map[string]interface{}{"Error": "Email is required.", "ReturnTo": rt})
+		s.render(w, r, "login.html", map[string]any{"Error": "Email is required.", "ReturnTo": rt})
 		return
 	}
 
@@ -44,12 +44,12 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		u, err := s.services.Auth.VerifyPasswordAnyTenant(email, password, ip)
 		if err != nil {
 			if errors.Is(err, service.ErrBadCredentials) {
-				s.render(w, r, "login.html", map[string]interface{}{"Error": "Invalid email or password.", "ReturnTo": rt})
+				s.render(w, r, "login.html", map[string]any{"Error": "Invalid email or password.", "ReturnTo": rt})
 				return
 			}
 			if errors.Is(err, service.ErrLoginRateLimited) {
 				slog.Warn("auth.login.rate_limited", "ip", ip)
-				s.renderStatus(w, r, http.StatusTooManyRequests, "login.html", map[string]interface{}{"Error": "Too many attempts. Wait a few minutes and try again.", "ReturnTo": rt})
+				s.renderStatus(w, r, http.StatusTooManyRequests, "login.html", map[string]any{"Error": "Too many attempts. Wait a few minutes and try again.", "ReturnTo": rt})
 				return
 			}
 			slog.Error("auth.password.verify_failed", "ip", ip, "err", err)
@@ -61,7 +61,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.notes.RequestLoginLinkAsync(email, s.clientIP(r))
-	s.render(w, r, "login.html", map[string]interface{}{"Sent": true, "Email": email})
+	s.render(w, r, "login.html", map[string]any{"Sent": true, "Email": email})
 }
 
 // handleMagicLinkForm shows a sign-in button for the emailed link. The GET
@@ -71,12 +71,12 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMagicLinkForm(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
 	if token == "" {
-		s.render(w, r, "login.html", map[string]interface{}{"Error": "Missing link token."})
+		s.render(w, r, "login.html", map[string]any{"Error": "Missing link token."})
 		return
 	}
 	// The URL carries a live token; keep it out of Referer on asset loads and the POST.
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	s.render(w, r, "login-verify.html", map[string]interface{}{"Token": token})
+	s.render(w, r, "login-verify.html", map[string]any{"Token": token})
 }
 
 // handleMagicLinkVerify consumes a magic link, then a session or a TOTP challenge.
@@ -84,17 +84,17 @@ func (s *Server) handleMagicLinkForm(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMagicLinkVerify(w http.ResponseWriter, r *http.Request) {
 	token := r.PostFormValue("token")
 	if token == "" {
-		s.render(w, r, "login.html", map[string]interface{}{"Error": "Missing link token."})
+		s.render(w, r, "login.html", map[string]any{"Error": "Missing link token."})
 		return
 	}
 	u, err := s.services.Auth.ConsumeMagicLink(token)
 	if err != nil {
 		if errors.Is(err, service.ErrExpired) {
-			s.render(w, r, "login.html", map[string]interface{}{"Error": "That link has expired. Request a new one."})
+			s.render(w, r, "login.html", map[string]any{"Error": "That link has expired. Request a new one."})
 			return
 		}
 		if errors.Is(err, service.ErrNotFound) {
-			s.render(w, r, "login.html", map[string]interface{}{"Error": "That link is invalid or already used."})
+			s.render(w, r, "login.html", map[string]any{"Error": "That link is invalid or already used."})
 			return
 		}
 		slog.Error("magic link consume failed", "err", err)
@@ -174,16 +174,16 @@ func (s *Server) handleSignupSubmit(w http.ResponseWriter, r *http.Request) {
 	email := r.PostFormValue("email")
 	note := r.PostFormValue("note")
 	if email == "" {
-		s.render(w, r, "signup.html", map[string]interface{}{"Error": "Email is required."})
+		s.render(w, r, "signup.html", map[string]any{"Error": "Email is required."})
 		return
 	}
 	if _, err := s.services.Auth.AddToWaitlist(bootstrapTenantID, email, note); err != nil {
 		slog.Error("waitlist insert failed", "email", email, "err", err)
-		s.render(w, r, "signup.html", map[string]interface{}{"Error": "Could not add to waitlist."})
+		s.render(w, r, "signup.html", map[string]any{"Error": "Could not add to waitlist."})
 		return
 	}
 	s.notifyAdminWaitlist(email, note, s.clientIP(r))
-	s.render(w, r, "signup.html", map[string]interface{}{"Joined": true, "Email": email})
+	s.render(w, r, "signup.html", map[string]any{"Joined": true, "Email": email})
 }
 
 // notifyAdminWaitlist emails THESADA_ADMIN_EMAIL on new signup; deduped 24h per email, goroutine so SMTP never blocks the form.
@@ -227,11 +227,11 @@ func (s *Server) handleForgotSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(r.PostFormValue("email"))
 	if email == "" {
-		s.render(w, r, "forgot.html", map[string]interface{}{"Error": "Email is required."})
+		s.render(w, r, "forgot.html", map[string]any{"Error": "Email is required."})
 		return
 	}
 	s.notes.RequestResetLinkAsync(email, s.clientIP(r))
-	s.render(w, r, "forgot.html", map[string]interface{}{"Sent": true, "Email": email})
+	s.render(w, r, "forgot.html", map[string]any{"Sent": true, "Email": email})
 }
 
 // handleResetForm validates the reset token and renders the new-password form; token not consumed until handleResetSubmit succeeds.
@@ -239,14 +239,14 @@ func (s *Server) handleForgotSubmit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleResetForm(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
 	if token == "" {
-		s.render(w, r, "reset.html", map[string]interface{}{"Error": "Missing reset token."})
+		s.render(w, r, "reset.html", map[string]any{"Error": "Missing reset token."})
 		return
 	}
 	if _, _, err := s.services.Auth.ConsumeResetLink(token); err != nil {
-		s.render(w, r, "reset.html", map[string]interface{}{"Error": resetErrMessage(err)})
+		s.render(w, r, "reset.html", map[string]any{"Error": resetErrMessage(err)})
 		return
 	}
-	s.render(w, r, "reset.html", map[string]interface{}{"Token": token})
+	s.render(w, r, "reset.html", map[string]any{"Token": token})
 }
 
 // handleResetSubmit revalidates the token, then consumes it and stores the new hash in one tx, then redirects to /login.
@@ -260,24 +260,24 @@ func (s *Server) handleResetSubmit(w http.ResponseWriter, r *http.Request) {
 	password := r.PostFormValue("password")
 	confirm := r.PostFormValue("confirm")
 	if token == "" {
-		s.render(w, r, "reset.html", map[string]interface{}{"Error": "Missing reset token."})
+		s.render(w, r, "reset.html", map[string]any{"Error": "Missing reset token."})
 		return
 	}
 	if _, _, err := s.services.Auth.ConsumeResetLink(token); err != nil {
-		s.render(w, r, "reset.html", map[string]interface{}{"Error": resetErrMessage(err)})
+		s.render(w, r, "reset.html", map[string]any{"Error": resetErrMessage(err)})
 		return
 	}
 	if len(password) < service.MinPasswordLen {
-		s.render(w, r, "reset.html", map[string]interface{}{"Token": token, "Error": passwordFloorMsg})
+		s.render(w, r, "reset.html", map[string]any{"Token": token, "Error": passwordFloorMsg})
 		return
 	}
 	if password != confirm {
-		s.render(w, r, "reset.html", map[string]interface{}{"Token": token, "Error": "Passwords do not match."})
+		s.render(w, r, "reset.html", map[string]any{"Token": token, "Error": "Passwords do not match."})
 		return
 	}
 	if _, err := s.services.Auth.ResetPassword(token, password); err != nil {
 		if errors.Is(err, service.ErrNotFound) || errors.Is(err, service.ErrExpired) {
-			s.render(w, r, "reset.html", map[string]interface{}{"Error": resetErrMessage(err)})
+			s.render(w, r, "reset.html", map[string]any{"Error": resetErrMessage(err)})
 			return
 		}
 		slog.Error("reset password failed", "err", err)

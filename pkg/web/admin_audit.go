@@ -156,17 +156,14 @@ func (s *Server) handleAdminAudit(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, newAuditRow(rec))
 	}
 
-	data := map[string]interface{}{
+	data := map[string]any{
 		"Rows":    rows,
 		"Filter":  form,
 		"Actions": authz.Actions(),
 		"Offset":  offset,
 	}
 	if offset > 0 {
-		prev := offset - auditPageLimit
-		if prev < 0 {
-			prev = 0
-		}
+		prev := max(offset-auditPageLimit, 0)
 		data["PrevURL"] = auditPageURL(form, prev)
 	}
 	if hasNext {

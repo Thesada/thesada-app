@@ -100,6 +100,7 @@ prefix the old binary also runs on. Both were checked with an upgrade test on
 | 0049 `rekeyed` | Rows 26.11.4 writes take the default `false`, right for every write it makes |
 | 0050 second-factor indexes, grant | Indexes only and one revoked grant 26.11.4 never used. Expired ceremonies and challenges are not pruned while it runs |
 | 0051 migrate role | The runtime role keeps DML on every table it used, so an older binary serves as `thesada_app`. Its `migrate` does not: see [Back past 0051](#back-past-0051) |
+| 0052 app grants | `thesada_app` loses privileges 26.12.1 does not use on it: enrollments go through the admin pool, rule history and webhook deliveries are insert and read, cert tombstones insert plus a read of `serial_hex` for the delete's `ON CONFLICT`, second-factor challenges and ceremonies get no UPDATE. [Back past 0051](#back-past-0051) makes it the owner again |
 
 Back on the new release later: a subscription 26.11.4 created has no
 `channel_id` and does not deliver. List them with `SELECT id, user_id, channel
@@ -134,12 +135,12 @@ GRANT thesada_app_admin TO thesada_app;
 GRANT ALL ON SCHEMA public TO thesada_app;
 ALTER DATABASE thesada_app OWNER TO thesada_app;
 ALTER SCHEMA public OWNER TO thesada_app;
-DELETE FROM schema_migrations WHERE version = '0051_migrate_role';
+DELETE FROM schema_migrations WHERE version IN ('0051_migrate_role', '0052_app_grant_intent');
 COMMIT;
 ```
 
 The new release keeps serving on it. Without the `DELETE`, a later roll
-forward skips 0051 and `thesada_app` owns every table again. Roll forward with
+forward skips 0051 and 0052, `thesada_app` owns every table again. Roll forward with
 Migrations step 1 minus the `CREATE ROLE` line (the role still exists), then
 the deploy.
 
@@ -174,7 +175,7 @@ instance". Upgrade by stopping the old container before the new one starts.
    ```
 2. Check it: `SELECT pg_has_role('thesada_app', 'thesada_app_admin', 'MEMBER');` returns `f`, the same check for `thesada_app_migrate` returns `t`.
 3. 0051 moves every object `thesada_app` owns to the migrate role (`REASSIGN OWNED`, TimescaleDB chunks and jobs included), grants `thesada_app` and `thesada_app_admin` DML on every table, then restates every earlier `REVOKE`. It refuses to run as a non-superuser `thesada_app`, or while `thesada_app` is still a member of `thesada_app_admin`, and the deploy stops with the old binary serving. A superuser `thesada_app` (the self-host compose) skips it.
-4. A new migration that revokes from `thesada_app` needs nothing else: 0051's default privileges give it the table, the `REVOKE` takes it away. A `REVOKE` before 0051 must be restated in 0051 (`TestMigrations_RevokesRestatedByMigrateRole`).
+4. A new table gets nothing for `thesada_app` by default: 0052 dropped the default privileges 0051 gave it. The migration that creates the table grants `thesada_app` the table privileges the app uses and `USAGE, SELECT` on its sequence, nothing more. `thesada_app_admin` keeps full DML by default. A `REVOKE` before 0051 must be restated in 0051 (`TestMigrations_RevokesRestatedByMigrateRole`). A `GRANT` before 0051 is what `thesada_app` holds today, checked by `assertGrantIntent` in `migrations/role_split_integration_test.go`.
 5. An `UPDATE` or `DELETE` without the role switch does not fail, it changes 0 rows. An `INSERT` without it fails the RLS `WITH CHECK` policy, which stops the migration with an error. `go test ./migrations/` refuses either (`TestMigrations_RLSDataStepsSetRole`).
 6. A migration that creates a table and then writes it as `thesada_app_admin` grants that table to `thesada_app_admin` explicitly (0038, 0043) when it predates 0051. Under a superuser migrator (`pkg/db` RLS test, a hand-run `psql`) the data step otherwise fails with `permission denied for table`.
 

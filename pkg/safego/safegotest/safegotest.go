@@ -57,7 +57,7 @@ func (l *Log) WaitPanic(t *testing.T, site string) map[string]any {
 func (l *Log) Find(msg, site string) map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, line := range bytes.Split(l.buf.Bytes(), []byte("\n")) {
+	for line := range bytes.SplitSeq(l.buf.Bytes(), []byte("\n")) {
 		var rec map[string]any
 		if json.Unmarshal(line, &rec) != nil {
 			continue
@@ -75,7 +75,7 @@ func (l *Log) Count(msg string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n := 0
-	for _, line := range bytes.Split(l.buf.Bytes(), []byte("\n")) {
+	for line := range bytes.SplitSeq(l.buf.Bytes(), []byte("\n")) {
 		var rec map[string]any
 		if json.Unmarshal(line, &rec) == nil && rec["msg"] == msg {
 			n++

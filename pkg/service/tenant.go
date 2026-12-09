@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -291,10 +292,8 @@ func DeleteAllowed(slug string, callerTenantIDs ...string) error {
 	if slug == "default" {
 		return ErrTenantProtected
 	}
-	for _, id := range callerTenantIDs {
-		if slug == id {
-			return ErrTenantProtected
-		}
+	if slices.Contains(callerTenantIDs, slug) {
+		return ErrTenantProtected
 	}
 	return nil
 }

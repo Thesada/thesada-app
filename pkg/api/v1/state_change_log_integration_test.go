@@ -83,7 +83,7 @@ func TestAPIStateChangeLogs(t *testing.T) {
 // hasLogLine reports whether one line of logs carries every key=value in want.
 // in: text-handler output, wanted fragments. out: true on a match.
 func hasLogLine(logs string, want ...string) bool {
-	for _, line := range strings.Split(logs, "\n") {
+	for line := range strings.SplitSeq(logs, "\n") {
 		ok := true
 		for _, w := range want {
 			if !strings.Contains(line, w) {

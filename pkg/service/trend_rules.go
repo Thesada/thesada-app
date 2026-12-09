@@ -48,7 +48,7 @@ func validTrendMetric(m string) bool {
 	if m == "" || len(m) > trendMetricMax || !utf8.ValidString(m) {
 		return false
 	}
-	for _, seg := range strings.Split(m, "/") {
+	for seg := range strings.SplitSeq(m, "/") {
 		if seg == "" || strings.ContainsAny(seg, "+#") || strings.IndexFunc(seg, unicode.IsControl) >= 0 {
 			return false
 		}

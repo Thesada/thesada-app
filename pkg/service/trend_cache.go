@@ -15,7 +15,7 @@ var trendClock = time.Now
 // reading no rule can match costs no database round trip.
 type trendMetricCache struct {
 	mu      sync.Mutex
-	gen     uint64 // bumped by every drop, so a load that overlapped a rule write is not stored
+	gens    map[string]uint64 // per tenant, bumped by every drop and never reset, so an overlapping load is not stored
 	entries map[string]trendMetricEntry
 }
 
@@ -31,9 +31,9 @@ func (c *trendMetricCache) get(tenant string, now time.Time) (map[string]struct{
 	defer c.mu.Unlock()
 	e, ok := c.entries[tenant]
 	if !ok || now.Sub(e.at) >= trendMetricsTTL {
-		return nil, c.gen, false
+		return nil, c.gens[tenant], false
 	}
-	return e.metrics, c.gen, true
+	return e.metrics, c.gens[tenant], true
 }
 
 // put stores a load unless a rule write dropped an entry since its get.
@@ -41,7 +41,7 @@ func (c *trendMetricCache) get(tenant string, now time.Time) (map[string]struct{
 func (c *trendMetricCache) put(tenant string, gen uint64, metrics map[string]struct{}, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if gen != c.gen {
+	if gen != c.gens[tenant] {
 		return
 	}
 	if c.entries == nil {
@@ -55,6 +55,9 @@ func (c *trendMetricCache) put(tenant string, gen uint64, metrics map[string]str
 func (c *trendMetricCache) drop(tenant string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.gen++
+	if c.gens == nil {
+		c.gens = make(map[string]uint64)
+	}
+	c.gens[tenant]++
 	delete(c.entries, tenant)
 }

@@ -57,3 +57,23 @@ func TestTrendMetricCache_LoadOverlappingAWriteIsNotStored(t *testing.T) {
 		t.Fatal("a load after the write was not stored")
 	}
 }
+
+// A rule write in one tenant leaves loads in every other tenant cacheable,
+// also for a tenant with no entry yet.
+func TestTrendMetricCache_DropInOneTenantKeepsOtherLoads(t *testing.T) {
+	var c trendMetricCache
+	now := time.Now()
+	_, gen, _ := c.get("b", now)
+	c.drop("a")
+	c.put("b", gen, nil, now)
+	if _, _, ok := c.get("b", now); !ok {
+		t.Fatal("tenant a's rule write discarded tenant b's load")
+	}
+	_, gen, _ = c.get("a", now)
+	c.drop("a")
+	c.drop("a")
+	c.put("a", gen, nil, now)
+	if _, _, ok := c.get("a", now); ok {
+		t.Fatal("a load older than two rule writes was stored")
+	}
+}

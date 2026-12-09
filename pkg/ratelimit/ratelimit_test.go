@@ -10,7 +10,7 @@ import (
 // the cap is unreached.
 func TestLimiter_AllowUnderCap(t *testing.T) {
 	l := New(time.Second, 3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if !l.Allow("a") {
 			t.Fatalf("hit %d should be allowed under cap=3", i+1)
 		}

@@ -23,7 +23,7 @@ func TestOwnerLocks_EntryGoesWithItsLastHolder(t *testing.T) {
 	if n := o.size(); n != 0 {
 		t.Fatalf("%d entries left after release, want 0", n)
 	}
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if rel, ok := o.tryLock(uuid.New()); ok {
 			rel()
 		}
@@ -57,7 +57,7 @@ func TestOwnerLocks_FreeLockIgnoresADoneContext(t *testing.T) {
 	var o ownerLocks
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		release, err := o.lock(ctx, uuid.New())
 		if err != nil {
 			t.Fatalf("free lock refused on a done ctx: %v", err)

@@ -102,7 +102,7 @@ func (s *AlertService) RecentAlerts(ctx context.Context, tenantID string, device
 	query := `
 		SELECT id, device_pk, received_at, severity, code, message, raw, delivered_email, delivered_telegram, delivered_webhook
 		FROM device_alerts WHERE device_pk = $1`
-	args := []interface{}{devicePk}
+	args := []any{devicePk}
 	if severity != "" {
 		args = append(args, severity)
 		query += fmt.Sprintf(" AND severity = $%d", len(args))

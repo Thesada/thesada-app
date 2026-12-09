@@ -19,7 +19,7 @@ func newThrottleSvc() *AuthService {
 // TestAllowLogin_PerEmailCap pins the per-account brake on online guessing.
 func TestAllowLogin_PerEmailCap(t *testing.T) {
 	s := newThrottleSvc()
-	for i := 0; i < loginMaxPerEmail; i++ {
+	for i := range loginMaxPerEmail {
 		if !s.allowLogin("cap@x.test", "") {
 			t.Fatalf("attempt %d under cap was denied", i+1)
 		}
@@ -33,7 +33,7 @@ func TestAllowLogin_PerEmailCap(t *testing.T) {
 // per-email bucket from tripping first.
 func TestAllowLogin_PerIPCap(t *testing.T) {
 	s := newThrottleSvc()
-	for i := 0; i < loginMaxPerIP; i++ {
+	for i := range loginMaxPerIP {
 		if !s.allowLogin(fmt.Sprintf("ipuser-%d@x.test", i), "198.51.100.7") {
 			t.Fatalf("ip attempt %d under cap was denied", i+1)
 		}
@@ -47,7 +47,7 @@ func TestAllowLogin_PerIPCap(t *testing.T) {
 // every IP-less attempt into one shared bucket.
 func TestAllowLogin_EmptyIPSkipsIPBucket(t *testing.T) {
 	s := newThrottleSvc()
-	for i := 0; i < loginMaxPerIP+5; i++ {
+	for i := range loginMaxPerIP + 5 {
 		if !s.allowLogin(fmt.Sprintf("noip-%d@x.test", i), "") {
 			t.Fatalf("empty-ip attempt %d denied; per-IP bucket should be skipped", i+1)
 		}
@@ -58,7 +58,7 @@ func TestAllowLogin_EmptyIPSkipsIPBucket(t *testing.T) {
 // fresh per-email bucket per spelling of the same address.
 func TestAllowLogin_EmailKeyCaseInsensitive(t *testing.T) {
 	s := newThrottleSvc()
-	for i := 0; i < loginMaxPerEmail; i++ {
+	for range loginMaxPerEmail {
 		s.allowLogin("Case@X.test", "")
 	}
 	if s.allowLogin("case@x.test", "") {

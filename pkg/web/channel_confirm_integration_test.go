@@ -127,7 +127,7 @@ func TestChannelConfirmWeb_GetChangesNothingPostConfirmsOnce(t *testing.T) {
 
 	var form url.Values
 	var csrfTok *http.Cookie
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		rec := httptest.NewRecorder()
 		c.srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/alerts/channels/confirm?token="+url.QueryEscape(token), nil))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `action="/alerts/channels/confirm"`) {
@@ -195,7 +195,7 @@ func TestChannelConfirmWeb_ResendIsCappedAndOwnerOnly(t *testing.T) {
 	if rec := resend(outsider); rec.Code != http.StatusNotFound {
 		t.Fatalf("outsider resend = %d, want 404", rec.Code)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if loc := resend(session).Header().Get("Location"); !strings.Contains(loc, "confirm=sent") {
 			t.Fatalf("resend %d redirect = %q, want confirm=sent", i+1, loc)
 		}

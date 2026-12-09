@@ -106,7 +106,7 @@ func TestTOTPWeb_EnrolledLoginNeedsACodeAndSettingsCanTurnItOff(t *testing.T) {
 	}
 
 	limited := false
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		rec := postTOTP(t, srv, &http.Cookie{Name: totpPendingCookie, Value: "x"}, "123456", "203.0.113.50:9")
 		if rec.Code == http.StatusTooManyRequests {
 			limited = true

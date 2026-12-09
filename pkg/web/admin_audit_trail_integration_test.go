@@ -140,7 +140,7 @@ func TestAdminAuditTrail(t *testing.T) {
 		if err != nil {
 			t.Fatalf("tenant delete answered %q, want the job page", loc)
 		}
-		for i := 0; i < 600; i++ {
+		for range 600 {
 			if e := s.jobs.get(id); e == nil || e.Status != reqStatusPending {
 				break
 			}

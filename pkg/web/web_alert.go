@@ -56,7 +56,7 @@ func (s *Server) handleAlertList(w http.ResponseWriter, r *http.Request) {
 			editRules[rule.ID] = canEditTrendRule(me, tenantID, d)
 		}
 	}
-	s.render(w, r, "alerts.html", map[string]interface{}{
+	s.render(w, r, "alerts.html", map[string]any{
 		"Alerts":        rows,
 		"TrendRules":    rules,
 		"TrendMetrics":  metrics,

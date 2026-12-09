@@ -46,7 +46,7 @@ func (s *AuthService) CreateSession(tenantID string, userID uuid.UUID, authMetho
 		lifetime = sessionCookieLifetimeMagicLink
 	}
 	expires := time.Now().Add(lifetime)
-	var ipArg interface{}
+	var ipArg any
 	if ip != "" {
 		ipArg = ip
 	}

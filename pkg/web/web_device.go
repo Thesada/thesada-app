@@ -26,7 +26,7 @@ func (s *Server) handleDeviceList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device list failed", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, "devices.html", map[string]interface{}{
+	s.render(w, r, "devices.html", map[string]any{
 		"Devices":       devices,
 		"AlertsUnheard": s.alertsUnheard(r, tenantID),
 	})
@@ -133,7 +133,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.render(w, r, "device-detail.html", map[string]interface{}{
+	s.render(w, r, "device-detail.html", map[string]any{
 		"Device":         device,
 		"Latest":         latest,
 		"Telemetry":      telemetry,
@@ -194,7 +194,7 @@ func (s *Server) handleDeviceChartJSON(w http.ResponseWriter, r *http.Request) {
 		minV = append(minV, p.Min)
 		maxV = append(maxV, p.Max)
 	}
-	resp := map[string]interface{}{
+	resp := map[string]any{
 		"metric": series.Metric,
 		"range":  series.Range,
 		"labels": labels,

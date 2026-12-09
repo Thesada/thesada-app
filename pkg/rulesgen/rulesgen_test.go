@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,9 +81,7 @@ func TestParse_Refuses(t *testing.T) {
 	ok := rule("temperature", "x", "above", 1, 1, 0, "m", "c", 1)
 	mut := func(k string, v any) map[string]any {
 		r := map[string]any{}
-		for kk, vv := range ok {
-			r[kk] = vv
-		}
+		maps.Copy(r, ok)
 		if v == nil {
 			delete(r, k)
 		} else {

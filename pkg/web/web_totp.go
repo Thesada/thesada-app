@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"time"
@@ -72,7 +73,7 @@ func (s *Server) handleTOTPForm(w http.ResponseWriter, r *http.Request) {
 // secondFactorData tells the second-factor page which methods to show.
 // An unknown or expired challenge shows the code form, the submit then sends the user back to /login.
 // in: challenge token, extra fields. out: template data.
-func (s *Server) secondFactorData(token string, extra map[string]interface{}) map[string]interface{} {
+func (s *Server) secondFactorData(token string, extra map[string]any) map[string]any {
 	totpOn, keys, err := s.services.Auth.PendingFactorsAny(token)
 	if err != nil && !errors.Is(err, service.ErrExpired) {
 		slog.Error("auth.totp.factors_failed", "err", err)
@@ -83,11 +84,9 @@ func (s *Server) secondFactorData(token string, extra map[string]interface{}) ma
 
 // secondFactorPage builds the page data. With no factor to offer, its message beats
 // an error from extra, as there is no form left to retry. in: offers, message, extra. out: data.
-func secondFactorPage(hasTOTP, hasPasskey bool, msg string, extra map[string]interface{}) map[string]interface{} {
-	data := map[string]interface{}{"HasTOTP": hasTOTP, "HasPasskey": hasPasskey}
-	for k, v := range extra {
-		data[k] = v
-	}
+func secondFactorPage(hasTOTP, hasPasskey bool, msg string, extra map[string]any) map[string]any {
+	data := map[string]any{"HasTOTP": hasTOTP, "HasPasskey": hasPasskey}
+	maps.Copy(data, extra)
 	if msg != "" {
 		data["Error"] = msg
 	}
@@ -120,7 +119,7 @@ func (s *Server) handleTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
 	if !s.services.Auth.AllowTOTPAttempt(ip) {
 		// No factor lookup: a capped caller gets no database work on the admin pool.
-		data := map[string]interface{}{"Error": "Too many attempts. Wait a few minutes and try again.", "HasTOTP": true}
+		data := map[string]any{"Error": "Too many attempts. Wait a few minutes and try again.", "HasTOTP": true}
 		s.renderStatus(w, r, http.StatusTooManyRequests, "login-totp.html", data)
 		return
 	}
@@ -132,7 +131,7 @@ func (s *Server) handleTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 	u, method, err := s.services.Auth.FinishTOTPLoginAny(c.Value, r.PostFormValue("code"))
 	if err != nil {
 		if errors.Is(err, service.ErrBadCredentials) {
-			s.render(w, r, "login-totp.html", s.secondFactorData(c.Value, map[string]interface{}{"Error": "That code is not valid."}))
+			s.render(w, r, "login-totp.html", s.secondFactorData(c.Value, map[string]any{"Error": "That code is not valid."}))
 			return
 		}
 		if errors.Is(err, service.ErrExpired) {

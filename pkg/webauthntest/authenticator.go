@@ -79,7 +79,7 @@ func (a *Authenticator) Register(optionsJSON []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	cose, err := webauthncbor.Marshal(map[int]interface{}{
+	cose, err := webauthncbor.Marshal(map[int]any{
 		1: 2, 3: -7, -1: 1,
 		-2: pad32(a.key.X.Bytes()), -3: pad32(a.key.Y.Bytes()),
 	})
@@ -92,19 +92,19 @@ func (a *Authenticator) Register(optionsJSON []byte) ([]byte, error) {
 	attested = append(attested, a.credID...)
 	attested = append(attested, cose...)
 	authData := append(a.authData(a.rpID(o.PublicKey.RP.ID), a.flags(flagUserPresent|flagUserVerified|flagAttested)), attested...)
-	attObj, err := webauthncbor.Marshal(map[string]interface{}{
-		"fmt": "none", "attStmt": map[string]interface{}{}, "authData": authData,
+	attObj, err := webauthncbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": map[string]any{}, "authData": authData,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]interface{}{
+	return json.Marshal(map[string]any{
 		"id": b64(a.credID), "rawId": b64(a.credID), "type": "public-key",
-		"response": map[string]interface{}{
+		"response": map[string]any{
 			"attestationObject": b64(attObj), "clientDataJSON": b64(clientData),
 			"transports": []string{"usb"},
 		},
-		"clientExtensionResults": map[string]interface{}{},
+		"clientExtensionResults": map[string]any{},
 	})
 }
 
@@ -131,17 +131,17 @@ func (a *Authenticator) Login(optionsJSON []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	response := map[string]interface{}{
+	response := map[string]any{
 		"authenticatorData": b64(authData), "clientDataJSON": b64(clientData),
 		"signature": b64(sig),
 	}
 	if a.UserHandle != nil {
 		response["userHandle"] = b64(a.UserHandle)
 	}
-	return json.Marshal(map[string]interface{}{
+	return json.Marshal(map[string]any{
 		"id": b64(a.credID), "rawId": b64(a.credID), "type": "public-key",
 		"response":               response,
-		"clientExtensionResults": map[string]interface{}{},
+		"clientExtensionResults": map[string]any{},
 	})
 }
 
@@ -171,7 +171,7 @@ func (a *Authenticator) authData(rpID string, flags byte) []byte {
 }
 
 func (a *Authenticator) clientData(kind, challenge string) ([]byte, error) {
-	return json.Marshal(map[string]interface{}{
+	return json.Marshal(map[string]any{
 		"type": kind, "challenge": challenge, "origin": a.Origin, "crossOrigin": a.CrossOrigin,
 	})
 }
