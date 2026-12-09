@@ -78,16 +78,16 @@ func (s *Server) handleAdminDeviceConfig(w http.ResponseWriter, r *http.Request)
 	// be stale; saveConfig still requires a fresh `Load from device`
 	// before it will diff (originalConfig stays null until live load).
 	//
-	var lastSnapshot map[string]interface{}
+	var lastSnapshot map[string]any
 	if snap, ferr := s.services.DeviceFiles.Latest(r.Context(), device.TenantID, device.ID, "config.json"); ferr == nil && snap != nil {
-		lastSnapshot = map[string]interface{}{
+		lastSnapshot = map[string]any{
 			"Content":   snap.Content,
 			"UpdatedAt": snap.UpdatedAt,
 			"Source":    snap.Source,
 		}
 	}
 
-	s.render(w, r, "admin-device-config.html", map[string]interface{}{
+	s.render(w, r, "admin-device-config.html", map[string]any{
 		"Device":            device,
 		"TopicPrefix":       topicPrefix,
 		"CLITimeoutSeconds": int(s.cfg.CLIRequestTimeout.Seconds()),
@@ -334,14 +334,14 @@ func (s *Server) handleAdminDeviceConfigCmdResult(w http.ResponseWriter, r *http
 	if entry == nil {
 		// Either never existed, already consumed, or pruned by TTL. Treat
 		// as terminal-unknown so the frontend stops polling.
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": "expired",
 			"error":  "request id not found (expired or already read)",
 		})
 		return
 	}
 
-	out := map[string]interface{}{"status": string(entry.Status)}
+	out := map[string]any{"status": string(entry.Status)}
 	if entry.Response != nil {
 		out["response"] = entry.Response
 	}
@@ -383,14 +383,14 @@ func (s *Server) snapshotFromCmdResponse(parentCtx context.Context, tenantID str
 }
 
 func joinOutput(lines []string) string {
-	result := ""
+	var result strings.Builder
 	for i, l := range lines {
 		if i > 0 {
-			result += "\n"
+			result.WriteString("\n")
 		}
-		result += l
+		result.WriteString(l)
 	}
-	return result
+	return result.String()
 }
 
 // cliWriteRequest is the JSON body for the /admin/devices/{id}/config/write endpoint.
@@ -707,14 +707,15 @@ func configWriteRefusal(path, content string, check func(field string) (bool, er
 			"put it in its own field or set it over serial, nothing was sent", strings.Join(paths, ", "))
 	}
 	if len(unknown) > 0 {
-		msg := fmt.Sprintf("config.json has %s empty and the app cannot check it on the device. "+
+		var msg strings.Builder
+		fmt.Fprintf(&msg, "config.json has %s empty and the app cannot check it on the device. "+
 			"Enter its value, or leave the key out if the device does not use it, nothing was sent", strings.Join(unknown, ", "))
 		for _, p := range unknown {
 			if hint, ok := unknownLeafHints[p]; ok {
-				msg += ". " + hint
+				msg.WriteString(". " + hint)
 			}
 		}
-		return msg
+		return msg.String()
 	}
 	const refusal = "config.json has empty secret fields (snapshots and the editor never show secrets), " +
 		"writing it would erase the device's secrets. Change settings with Push config keys, nothing was sent"
@@ -733,8 +734,8 @@ func configWriteRefusal(path, content string, check func(field string) (bool, er
 	return ""
 }
 
-// wifiSSIDKeyRE is the config.set key of one network's SSID.
-var wifiSSIDKeyRE = regexp.MustCompile(`^wifi\.networks\.([0-9]+)\.ssid$`)
+// wifiSSIDKeyRE is the config.set key of one network, or of its SSID.
+var wifiSSIDKeyRE = regexp.MustCompile(`^wifi\.networks\.([0-9]+)(\.ssid)?$`)
 
 // configSetRefusal checks one config.set like configWriteRefusal checks a file:
 // no SSID another stored network uses, no password inside a URL. A missing
@@ -757,7 +758,15 @@ func configSetRefusal(payload, stored string) string {
 		return ""
 	}
 	var ssid string
-	if json.Unmarshal([]byte(value), &ssid) != nil {
+	if m[2] == "" {
+		var network map[string]any
+		if json.Unmarshal([]byte(value), &network) != nil {
+			return ""
+		}
+		if ssid, _ = network["ssid"].(string); ssid == "" {
+			return ""
+		}
+	} else if json.Unmarshal([]byte(value), &ssid) != nil {
 		ssid = value
 	}
 	idx, _ := strconv.Atoi(m[1])
@@ -907,7 +916,7 @@ func stagedWrite(parentCtx context.Context, cli cliSender, timeout time.Duration
 		return f
 	}
 
-	for i := 0; i < total; i++ {
+	for i := range total {
 		start := i * writeChunkSize
 		end := min(start+writeChunkSize, len(content))
 		chunk := content[start:end]

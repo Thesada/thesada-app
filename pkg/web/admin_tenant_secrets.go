@@ -76,7 +76,7 @@ func (s *Server) handleAdminTenantSecrets(w http.ResponseWriter, r *http.Request
 	}
 
 	flashOK, flashErr := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-tenant-secrets.html", map[string]interface{}{
+	s.render(w, r, "admin-tenant-secrets.html", map[string]any{
 		"Tenant":      tenant,
 		"Enabled":     s.services.Secrets.Enabled(),
 		"Fields":      fields,

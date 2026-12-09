@@ -100,7 +100,7 @@ func TestInlineHandlerPatternsFire(t *testing.T) {
 // The enabled toggle submits on change and Remove asks first, both through
 // the nonced layout listeners, since the CSP blocks inline handlers.
 func TestLayoutFormListenersAutosubmitAndConfirm(t *testing.T) {
-	runScriptHarness(t, "admin-mqtt.html", map[string]interface{}{
+	runScriptHarness(t, "admin-mqtt.html", map[string]any{
 		"DefaultPattern": "thesada/acme/#", "TopicRoot": "thesada",
 	}, "data-autosubmit", "testdata/form_events_script.js")
 }

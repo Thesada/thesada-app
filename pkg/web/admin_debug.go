@@ -65,7 +65,7 @@ func (s *Server) handleAdminDebug(w http.ResponseWriter, r *http.Request) {
 
 	cfg := sanitizeConfig(s.cfg)
 
-	s.render(w, r, "admin-debug.html", map[string]interface{}{
+	s.render(w, r, "admin-debug.html", map[string]any{
 		"Build":   build,
 		"Process": proc,
 		"Config":  cfg,

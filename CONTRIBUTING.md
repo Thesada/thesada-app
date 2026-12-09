@@ -24,19 +24,21 @@ never ran, that is why - say so on the PR.
 ## Local development
 
 ```
-make dev           # build + run with local config
+make run           # build + run, loads .env when present
 make test          # go test ./...
 make test-integration  # DB-backed tests behind the integration build tag
 make lint          # golangci-lint run --build-tags integration ./...
 ```
 
 Integration tests are fenced behind the `integration` build tag and are
-not in `make test` or the default CI lane - they need a live database.
-Run them against a disposable TimescaleDB:
+not in `make test`. `make test-integration` starts a throwaway
+TimescaleDB through testcontainers (needs Docker), and the CI `coverage`
+job runs them. The RLS test can aim at an existing disposable TimescaleDB
+instead:
 
 ```
 THESADA_TEST_DATABASE_URL='postgres://postgres:pw@127.0.0.1:5432/thesada_app?sslmode=disable' \
-    go test -tags integration ./...
+    go test -tags integration -run TestRLS ./pkg/db/...
 ```
 
 See `pkg/db/rls_integration_test.go` for the RLS acceptance test and its

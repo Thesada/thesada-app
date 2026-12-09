@@ -25,7 +25,7 @@ func blocklyPreamble(t *testing.T) string {
 		t.Fatal("PREAMBLE array not found in blockly-rules.js")
 	}
 	var lines []string
-	for _, raw := range strings.Split(string(block[1]), "\n") {
+	for raw := range strings.SplitSeq(string(block[1]), "\n") {
 		lit := strings.TrimSuffix(strings.TrimSpace(raw), ",")
 		if lit == "" {
 			continue

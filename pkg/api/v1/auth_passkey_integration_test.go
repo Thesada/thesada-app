@@ -40,7 +40,7 @@ func TestAuthPasskey_APIRefusesAPasskeyOnlyAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, token, _, err := auth.BeginPasskeyRegistration(tenant, u)
+	opts, token, _, _, err := auth.BeginPasskeyRegistration(tenant, u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestAuthPasskey_APIWithTOTPAndAKeyAsksForTheCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, token, _, err := auth.BeginPasskeyRegistration(tenant, u)
+	opts, token, _, _, err := auth.BeginPasskeyRegistration(tenant, u)
 	if err != nil {
 		t.Fatal(err)
 	}

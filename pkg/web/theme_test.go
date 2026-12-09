@@ -54,7 +54,7 @@ func TestSettingsOffersThreeThemes(t *testing.T) {
 	s := &Server{}
 	s.parseTemplates()
 	var buf bytes.Buffer
-	data := map[string]interface{}{"User": &service.User{ID: uuid.New(), TenantID: "acme"}, "CSRFToken": "tok", "CSPNonce": "n"}
+	data := map[string]any{"User": &service.User{ID: uuid.New(), TenantID: "acme"}, "CSRFToken": "tok", "CSPNonce": "n"}
 	if err := s.templates["settings.html"].ExecuteTemplate(&buf, "layout", data); err != nil {
 		t.Fatal(err)
 	}

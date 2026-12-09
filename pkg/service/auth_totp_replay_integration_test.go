@@ -57,10 +57,8 @@ func TestTOTP_CodeSignsInOnce(t *testing.T) {
 	var mu sync.Mutex
 	wins := 0
 	var lost []error
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			_, _, err := auth.FinishTOTPLoginAny(ch, codeV)
 			mu.Lock()
 			defer mu.Unlock()
@@ -69,7 +67,7 @@ func TestTOTP_CodeSignsInOnce(t *testing.T) {
 			} else {
 				lost = append(lost, err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if wins != 1 {

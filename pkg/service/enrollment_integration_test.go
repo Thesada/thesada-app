@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"thesada.app/app/pkg/db"
 	"thesada.app/app/pkg/service"
@@ -808,9 +809,9 @@ func misconfiguredEnrollments(t *testing.T, env *servicetest.Env) *service.Enrol
 	return svc.Enrollments
 }
 
-// TestEnrollmentReset_RLSPoolKeepsOrphans - under RLS every claim reads as an
-// orphan, so Reset clears only its own and unclaimed rows.
-func TestEnrollmentReset_RLSPoolKeepsOrphans(t *testing.T) {
+// TestEnrollmentReset_RLSPoolFailsClosed - the tenant-scoped role holds no grant
+// on device_enrollments, so a Reset on it is refused and every claim stays.
+func TestEnrollmentReset_RLSPoolFailsClosed(t *testing.T) {
 	t.Parallel()
 	env := servicetest.Start(t)
 	const deleting, left = "enroll-rls-deleting", "enroll-rls-left"
@@ -822,11 +823,12 @@ func TestEnrollmentReset_RLSPoolKeepsOrphans(t *testing.T) {
 		enrollSeed{"e", "", false},
 	)
 	n, err := misconfiguredEnrollments(t, env).Reset(context.Background(), enrollDeviceID, deleting)
-	if err != nil || n != 2 {
-		t.Fatalf("Reset = %d, %v, want 2 rows removed", n, err)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" || n != 0 {
+		t.Fatalf("Reset = %d, %v, want 0 and permission denied (42501)", n, err)
 	}
-	if got := enrollKeysLeft(t, env, enrollDeviceID); got != "c" {
-		t.Fatalf("rows left = %q, want the other tenant's claim (c)", got)
+	if got := enrollKeysLeft(t, env, enrollDeviceID); got != "ace" {
+		t.Fatalf("rows left = %q, want every row (ace)", got)
 	}
 }
 
@@ -1139,7 +1141,7 @@ func TestEnrollmentClaimLock(t *testing.T) {
 func lockClaim(t *testing.T, enroll *service.EnrollmentService, deviceID, wrong string) {
 	t.Helper()
 	ctx := context.Background()
-	for i := 0; i < service.ClaimFailureCap-1; i++ {
+	for i := range service.ClaimFailureCap - 1 {
 		if _, err := enroll.FindForClaim(ctx, deviceID, wrong); !errors.Is(err, service.ErrEnrollNotFound) {
 			t.Fatalf("guess %d: %v", i, err)
 		}

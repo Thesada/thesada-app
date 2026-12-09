@@ -129,7 +129,7 @@ func TestSendDynsec_ConcurrentCallsShareOneTap(t *testing.T) {
 			tapsAtAnswer = len(c.taps)
 			c.mu.RUnlock()
 			for _, id := range ids {
-				c.fanoutTaps(dynsecResponseTopic, []byte(fmt.Sprintf(`{"responses":[{"command":"createRole","correlationData":%q}]}`, id)), false, 0)
+				c.fanoutTaps(dynsecResponseTopic, fmt.Appendf(nil, `{"responses":[{"command":"createRole","correlationData":%q}]}`, id), false, 0)
 			}
 		}()
 	}}
@@ -137,7 +137,7 @@ func TestSendDynsec_ConcurrentCallsShareOneTap(t *testing.T) {
 	defer cancel()
 	var wg sync.WaitGroup
 	errs := make([]error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -183,7 +183,7 @@ func TestSendDynsec_DataDoesNotAliasThePayload(t *testing.T) {
 	c.c = &answerBroker{answer: func(_ string, p []byte) {
 		var env dynsecEnvelope
 		_ = json.Unmarshal(p, &env)
-		frame = []byte(fmt.Sprintf(`{"responses":[{"command":"listClients","correlationData":%q,"data":{"k":"original"}}]}`, env.Commands[0].CorrelationData))
+		frame = fmt.Appendf(nil, `{"responses":[{"command":"listClients","correlationData":%q,"data":{"k":"original"}}]}`, env.Commands[0].CorrelationData)
 		c.fanoutTaps(dynsecResponseTopic, frame, false, 0)
 		for i := range frame {
 			frame[i] = 'x'

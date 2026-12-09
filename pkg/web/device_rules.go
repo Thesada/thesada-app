@@ -93,7 +93,7 @@ func (s *Server) handleDeviceRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me := authmw.CurrentUser(r)
-	s.render(w, r, "device-rules.html", map[string]interface{}{
+	s.render(w, r, "device-rules.html", map[string]any{
 		"Device":   d,
 		"CanEdit":  canEditRules(me, d),
 		"Managed":  managed,

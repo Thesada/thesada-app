@@ -89,7 +89,7 @@ func TestPasskeyContract_ZeroCounterPasses(t *testing.T) {
 	u, key := passkeyAccount(t, env, "pkc-zero", "zero@a.test")
 	key.StaticCounter = true
 	key.Counter = 0
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, _, err := passkeyLogin(t, auth, key, challengeFor(t, auth, u)); err != nil {
 			t.Fatalf("login %d with counter 0: %v", i+1, err)
 		}
@@ -107,7 +107,7 @@ func TestPasskeyContract_FiveRefusedAssertionsEndTheChallenge(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := challengeFor(t, auth, u)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if _, _, err := passkeyLogin(t, auth, stranger, c); !errors.Is(err, service.ErrBadCredentials) {
 			t.Fatalf("refused assertion %d = %v, want ErrBadCredentials", i+1, err)
 		}
@@ -186,7 +186,7 @@ func TestPasskeyContract_CeremonyPinnedToKindAndUser(t *testing.T) {
 	other := mustCreateUser(t, auth, "pkc-pin", "other@pin.test")
 	ctx := context.Background()
 
-	opts, token, _, err := auth.BeginPasskeyRegistration("pkc-pin", u)
+	opts, token, _, _, err := auth.BeginPasskeyRegistration("pkc-pin", u)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestPasskeyContract_CounterReplayLogsGotAndStored(t *testing.T) {
 		t.Fatalf("replay = %v", err)
 	}
 	line := ""
-	for _, l := range strings.Split(buf.String(), "\n") {
+	for l := range strings.SplitSeq(buf.String(), "\n") {
 		if strings.Contains(l, "auth.passkey.counter_replayed") {
 			line = l
 		}
@@ -306,7 +306,7 @@ func TestPasskeyContract_PruneExpiredChallenges(t *testing.T) {
 	if _, err := auth.BeginPasskeyLoginAny(old); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := auth.BeginPasskeyRegistration("pkc-prune", u); err != nil {
+	if _, _, _, _, err := auth.BeginPasskeyRegistration("pkc-prune", u); err != nil {
 		t.Fatal(err)
 	}
 	// Age everything but the live challenge and its ceremony.

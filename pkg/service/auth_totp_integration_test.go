@@ -81,7 +81,7 @@ func TestFinishTOTPLoginAny_FifthWrongCodeDeletesTheChallenge(t *testing.T) {
 	if bad == totp.Code(raw, time.Now()) {
 		bad = "111111"
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		_, _, err = auth.FinishTOTPLoginAny(token, bad)
 		if !errors.Is(err, service.ErrBadCredentials) {
 			t.Fatalf("wrong code %d = %v, want ErrBadCredentials", i+1, err)

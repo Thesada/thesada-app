@@ -67,7 +67,7 @@ type adminMqttOutboundMsg struct {
 // in: writer, request. out: HTML page.
 func (s *Server) handleAdminMqttShell(w http.ResponseWriter, r *http.Request) {
 	root := s.cfg.MQTTTopicRoot
-	s.render(w, r, "admin-mqtt.html", map[string]interface{}{
+	s.render(w, r, "admin-mqtt.html", map[string]any{
 		"DefaultPattern": root + "/" + authmw.EffectiveTenantID(r) + "/#",
 		"TopicRoot":      root,
 	})

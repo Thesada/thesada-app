@@ -27,7 +27,7 @@ func (s *Server) handleSettingsForm(w http.ResponseWriter, r *http.Request) {
 // settingsData loads everything the settings page shows. A failed list leaves
 // that section empty and sets LoadWarning. Password and TOTP state are a 500.
 // in: writer, request (auth required). out: template data, false after a 500.
-func (s *Server) settingsData(w http.ResponseWriter, r *http.Request) (map[string]interface{}, bool) {
+func (s *Server) settingsData(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	data, err := s.loadSettingsData(r)
 	if err != nil {
 		http.Error(w, "settings load failed", http.StatusInternalServerError)
@@ -38,7 +38,7 @@ func (s *Server) settingsData(w http.ResponseWriter, r *http.Request) (map[strin
 
 // loadSettingsData is settingsData without the 500: password or TOTP state
 // that fails to load is the error. in: request. out: template data, error.
-func (s *Server) loadSettingsData(r *http.Request) (map[string]interface{}, error) {
+func (s *Server) loadSettingsData(r *http.Request) (map[string]any, error) {
 	u := authmw.CurrentUser(r)
 	has, err := s.services.Auth.HasPassword(u.TenantID, u.ID)
 	if err != nil {
@@ -83,7 +83,7 @@ func (s *Server) loadSettingsData(r *http.Request) (map[string]interface{}, erro
 	if setup != nil {
 		setupSecret = setup.Value
 	}
-	return map[string]interface{}{
+	return map[string]any{
 		"HasPassword":     has,
 		"HomeTenantID":    u.TenantID,
 		"Subscriptions":   subs,
@@ -228,7 +228,7 @@ func (s *Server) handleChannelConfirmForm(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	s.render(w, r, "channel-confirm.html", map[string]interface{}{"Token": token, "Invalid": !ok})
+	s.render(w, r, "channel-confirm.html", map[string]any{"Token": token, "Invalid": !ok})
 }
 
 // handleChannelConfirm uses the confirm link. Unknown, used and expired links
@@ -246,7 +246,7 @@ func (s *Server) handleChannelConfirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "confirm failed", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, "channel-confirm.html", map[string]interface{}{"Confirmed": err == nil, "Invalid": err != nil})
+	s.render(w, r, "channel-confirm.html", map[string]any{"Confirmed": err == nil, "Invalid": err != nil})
 }
 
 // channelTargetHint is the 400 text for a target that does not fit its kind.

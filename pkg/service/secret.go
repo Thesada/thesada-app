@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -910,10 +911,8 @@ func ValidSecretField(field string) bool { return validSecretField(field) }
 // one of the 4 scalars, a per-SSID WiFi password ("wifi.password:<ssid>"),
 // or the legacy bare "wifi.password". Mirrors the CHECK in migration 0024.
 func validSecretField(field string) bool {
-	for _, f := range ScalarSecretFields {
-		if f == field {
-			return true
-		}
+	if slices.Contains(ScalarSecretFields, field) {
+		return true
 	}
 	return IsWifiPasswordField(field)
 }

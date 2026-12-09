@@ -55,7 +55,7 @@ func TestSettingsRendersIdentityNotFound(t *testing.T) {
 	s := &Server{}
 	s.parseTemplates()
 	var buf strings.Builder
-	data := map[string]interface{}{"OAuthError": "identity_not_found", "SaveError": "identity_not_found"}
+	data := map[string]any{"OAuthError": "identity_not_found", "SaveError": "identity_not_found"}
 	if err := s.templates["settings.html"].ExecuteTemplate(&buf, "layout", data); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestSettingsSaysAlertsStayHomeWhileViewing(t *testing.T) {
 	s.parseTemplates()
 	render := func(effective string) string {
 		var buf strings.Builder
-		data := map[string]interface{}{"EffectiveTenantID": effective, "HomeTenantID": "default"}
+		data := map[string]any{"EffectiveTenantID": effective, "HomeTenantID": "default"}
 		if err := s.templates["settings.html"].ExecuteTemplate(&buf, "layout", data); err != nil {
 			t.Fatal(err)
 		}

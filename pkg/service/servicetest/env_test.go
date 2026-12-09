@@ -90,9 +90,10 @@ func TestStart_FreshDatabaseEachCall(t *testing.T) {
 // Each clone is dropped when its test ends.
 func TestStart_OwnDatabasePerCall(t *testing.T) {
 	ctx := context.Background()
-	var firstDB string
+	var firstDB, serverURL string
 	t.Run("both", func(t *testing.T) {
 		first := Start(t)
+		serverURL = first.BaseURL
 		first.SeedTenant(t, "kept")
 		second := Start(t)
 
@@ -115,7 +116,11 @@ func TestStart_OwnDatabasePerCall(t *testing.T) {
 		}
 	})
 
-	admin, err := openDB(ctx, Start(t).BaseURL, "postgres")
+	if testcontainers.ReadConfig().Config.RyukDisabled {
+		t.Log("without Ryuk the container ended with the subtest, the drop is not checked")
+		return
+	}
+	admin, err := openDB(ctx, serverURL, "postgres")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -161,10 +161,10 @@ func (s *AuthService) SecondFactors(tenantID string, userID uuid.UUID) (string, 
 }
 
 // BeginPasskeyRegistration starts enrolling a key for a signed-in user.
-// in: tenant id, user. out: creation options JSON, ceremony token, expiry, error.
-func (s *AuthService) BeginPasskeyRegistration(tenantID string, u *User) ([]byte, string, time.Time, error) {
+// in: tenant id, user. out: creation options JSON, ceremony token, expiry, keys the user holds now, error.
+func (s *AuthService) BeginPasskeyRegistration(tenantID string, u *User) ([]byte, string, time.Time, int, error) {
 	if s.rp == nil {
-		return nil, "", time.Time{}, ErrPasskeysOff
+		return nil, "", time.Time{}, 0, ErrPasskeysOff
 	}
 	ctx := context.Background()
 	var pu *passkeyUser
@@ -174,10 +174,10 @@ func (s *AuthService) BeginPasskeyRegistration(tenantID string, u *User) ([]byte
 		return err
 	})
 	if err != nil {
-		return nil, "", time.Time{}, fmt.Errorf("auth: begin passkey registration: %w", err)
+		return nil, "", time.Time{}, 0, fmt.Errorf("auth: begin passkey registration: %w", err)
 	}
 	if len(pu.creds) >= maxPasskeysPerUser {
-		return nil, "", time.Time{}, ErrPasskeyLimit
+		return nil, "", time.Time{}, 0, ErrPasskeyLimit
 	}
 	exclude := make([]protocol.CredentialDescriptor, 0, len(pu.creds))
 	for _, c := range pu.creds {
@@ -185,17 +185,17 @@ func (s *AuthService) BeginPasskeyRegistration(tenantID string, u *User) ([]byte
 	}
 	creation, session, err := s.rp.BeginRegistration(pu, webauthn.WithExclusions(exclude))
 	if err != nil {
-		return nil, "", time.Time{}, fmt.Errorf("auth: begin passkey registration: %w", err)
+		return nil, "", time.Time{}, 0, fmt.Errorf("auth: begin passkey registration: %w", err)
 	}
 	token, expires, err := s.storeCeremony(ctx, tenantID, u.ID, "register", session)
 	if err != nil {
-		return nil, "", time.Time{}, err
+		return nil, "", time.Time{}, 0, err
 	}
 	opts, err := json.Marshal(creation)
 	if err != nil {
-		return nil, "", time.Time{}, fmt.Errorf("auth: passkey options: %w", err)
+		return nil, "", time.Time{}, 0, fmt.Errorf("auth: passkey options: %w", err)
 	}
-	return opts, token, expires, nil
+	return opts, token, expires, len(pu.creds), nil
 }
 
 // FinishPasskeyRegistration verifies the authenticator's answer and stores the key.

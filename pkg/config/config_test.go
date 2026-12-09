@@ -206,6 +206,8 @@ func TestWebAuthnParties(t *testing.T) {
 		{"rp id is a child of the origin", "https://thesada.app", "app.thesada.app", "", "", nil, true},
 		{"rp id only a suffix in text", "https://notthesada.app", "thesada.app", "", "", nil, true},
 		{"one origin outside the rp id", "https://thesada.app", "thesada.app", "https://thesada.app,https://evil.test", "", nil, true},
+		{"ipv6 base boots with passkeys off", "http://[::1]:8080", "", "", "", []string{"http://[::1]:8080"}, false},
+		{"ipv6 rp id set by hand", "http://[::1]:8080", "::1", "", "", nil, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

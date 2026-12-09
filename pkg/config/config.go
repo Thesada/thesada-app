@@ -384,14 +384,17 @@ func (c *Config) DeviceBrokerHost() string {
 
 // webAuthnParties resolves the passkey RP ID and allowed origins. Unset values
 // come from the base URL, so one public host needs no extra config. Every
-// origin's host must equal the RP ID or end in "." plus the RP ID.
+// origin's host must equal the RP ID or end in "." plus the RP ID. An IPv6 base
+// host with no RP ID set gives an empty RP ID, so passkeys stay off and the boot goes on.
 // in: base URL, RP ID override, comma-separated origins override. out: RP ID, origins, error.
 func webAuthnParties(baseURL, rpID, origins string) (string, []string, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", nil, fmt.Errorf("THESADA_BASE_URL: %q is not an absolute URL", baseURL)
 	}
-	if rpID = strings.TrimSpace(rpID); rpID == "" {
+	rpID = strings.TrimSpace(rpID)
+	set := rpID != ""
+	if !set {
 		rpID = u.Hostname()
 	}
 	var list []string
@@ -415,6 +418,11 @@ func webAuthnParties(baseURL, rpID, origins string) (string, []string, error) {
 	// A browser refuses every ceremony for an RP ID that is not the origin's
 	// host or a parent domain of it, so such a config stops the boot here.
 	rpID = strings.ToLower(rpID)
+	if !set && strings.Contains(rpID, ":") {
+		slog.Warn("config.webauthn_ip_host", "base_url", baseURL,
+			"hint", "passkeys stay off on an IPv6 host, set THESADA_WEBAUTHN_RP_ID to a host name to use them")
+		return "", list, nil
+	}
 	if strings.ContainsAny(rpID, "/:") {
 		return "", nil, fmt.Errorf("THESADA_WEBAUTHN_RP_ID: %q must be a bare host name, no scheme or port", rpID)
 	}

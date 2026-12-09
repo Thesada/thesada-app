@@ -233,7 +233,7 @@ const dynsecTeardownAttempts = 3
 // gone, otherwise the last error.
 func RetryDynsecDelete(ctx context.Context, op func(context.Context) error) error {
 	var err error
-	for attempt := 0; attempt < dynsecTeardownAttempts; attempt++ {
+	for attempt := range dynsecTeardownAttempts {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

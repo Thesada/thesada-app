@@ -372,13 +372,7 @@ func (n *Notifier) retryBase() time.Duration {
 // next attempt out by days.
 // in: base delay, completed attempts (>=1). out: delay until the next attempt.
 func retryBackoff(base time.Duration, attempts int) time.Duration {
-	shift := attempts - 1
-	if shift > 6 {
-		shift = 6
-	}
-	if shift < 0 {
-		shift = 0
-	}
+	shift := max(min(attempts-1, 6), 0)
 	return base << shift
 }
 
@@ -416,7 +410,7 @@ func (n *Notifier) recordOutcome(ctx context.Context, tenantID string, alertID i
 		    delivery_attempts = $6,
 		    next_attempt_at = CASE WHEN $7::timestamptz IS NULL THEN next_attempt_at ELSE $7 END
 		WHERE id = $1`
-	var nextArg interface{}
+	var nextArg any
 	if !next.IsZero() {
 		nextArg = next
 	}

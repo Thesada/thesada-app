@@ -348,7 +348,7 @@ func (s *Server) handleAdminDevicePairIndex(w http.ResponseWriter, r *http.Reque
 		return rows[i].Status == "unpaired" && rows[j].Status != "unpaired"
 	})
 	ok, bad := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-devices-pair.html", map[string]interface{}{
+	s.render(w, r, "admin-devices-pair.html", map[string]any{
 		"Rows":     rows,
 		"Flash":    ok,
 		"FlashErr": bad,

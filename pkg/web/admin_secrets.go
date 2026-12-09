@@ -227,7 +227,7 @@ func (s *Server) handleAdminDeviceSecrets(w http.ResponseWriter, r *http.Request
 	}
 
 	ok, bad := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-device-secrets.html", map[string]interface{}{
+	s.render(w, r, "admin-device-secrets.html", map[string]any{
 		"Device":         device,
 		"Enabled":        s.services.Secrets.Enabled(),
 		"Fields":         fields,

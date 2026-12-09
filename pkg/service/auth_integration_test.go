@@ -180,7 +180,7 @@ func TestAuthService(t *testing.T) {
 		var mu sync.Mutex
 		wins := 0
 		wg.Add(racers)
-		for i := 0; i < racers; i++ {
+		for range racers {
 			go func() {
 				defer wg.Done()
 				user, cerr := auth.ConsumeMagicLink(token)

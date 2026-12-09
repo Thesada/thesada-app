@@ -47,7 +47,7 @@ func (s *Server) handleAdminIndex(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("admin index waitlist count failed", "err", err)
 		pendingWaitlist = 0
 	}
-	s.render(w, r, "admin-index.html", map[string]interface{}{
+	s.render(w, r, "admin-index.html", map[string]any{
 		"TenantCount":     len(tenants),
 		"TotalUsers":      totalUsers,
 		"TotalDevices":    totalDevices,
@@ -68,7 +68,7 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := s.adminTenantRows(r, tenants)
 	ok, bad := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-tenants.html", map[string]interface{}{
+	s.render(w, r, "admin-tenants.html", map[string]any{
 		"Rows":            rows,
 		"Flash":           ok,
 		"Error":           bad,
@@ -356,7 +356,7 @@ func (s *Server) renderAdminTenantsWithError(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	rows := s.adminTenantRows(r, tenants)
-	s.render(w, r, "admin-tenants.html", map[string]interface{}{
+	s.render(w, r, "admin-tenants.html", map[string]any{
 		"Rows":            rows,
 		"Error":           msg,
 		"QuotaUsers":      s.quotaUsers(),
@@ -399,7 +399,7 @@ func (s *Server) handleAdminWaitlist(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, adminWaitlistRow{Entry: e, Tenants: tenants})
 	}
 	ok, bad := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-waitlist.html", map[string]interface{}{
+	s.render(w, r, "admin-waitlist.html", map[string]any{
 		"Rows":     rows,
 		"Pending":  len(pending),
 		"Flash":    ok,
@@ -558,7 +558,7 @@ func (s *Server) handleAdminTenantUsers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ok, bad := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-tenant-users.html", map[string]interface{}{
+	s.render(w, r, "admin-tenant-users.html", map[string]any{
 		"Tenant":          tenant,
 		"Users":           users,
 		"Me":              authmw.CurrentUser(r),
@@ -672,7 +672,7 @@ func (s *Server) handleAdminTenantUserEdit(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ok, bad := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-tenant-user-edit.html", map[string]interface{}{
+	s.render(w, r, "admin-tenant-user-edit.html", map[string]any{
 		"Tenant":   tenant,
 		"EditUser": u,
 		"Me":       authmw.CurrentUser(r),
@@ -763,13 +763,22 @@ func (s *Server) handleAdminTenantUserClearSecondFactor(w http.ResponseWriter, r
 		http.Error(w, "clear failed", http.StatusInternalServerError)
 		return
 	}
-	slog.Info("auth.second_factor.state_change", "from", "enrolled", "to", "cleared",
+	slog.Info("auth.second_factor.state_change", "from", secondFactorFrom(cleared), "to", "cleared",
 		"user_id", uid, "tenant", slug, "totp", cleared.TOTP, "passkeys", cleared.Passkeys)
 	s.audit(r.Context(), authmw.CurrentUser(r), authz.UserClearSecondFactor, service.AuditEntry{
 		TargetType: "user", TargetID: uid.String(), TenantID: slug,
 		Detail: map[string]any{"totp": cleared.TOTP, "passkeys": cleared.Passkeys},
 	})
 	http.Redirect(w, r, flashUserFactorsCleared.on("/admin/tenants/"+slug+"/users/"+uid.String()+"/edit"), http.StatusFound)
+}
+
+// secondFactorFrom is the state a second-factor clear started from.
+// in: what the clear removed. out: "enrolled", or "off" when it removed nothing.
+func secondFactorFrom(c service.ClearedFactors) string {
+	if c.TOTP || c.Passkeys > 0 {
+		return "enrolled"
+	}
+	return "off"
 }
 
 // ---------------------------------------------------------------------------
@@ -793,7 +802,7 @@ func (s *Server) handleAdminDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok, bad := adminFlash(r.URL.Query())
-	s.render(w, r, "admin-devices.html", map[string]interface{}{
+	s.render(w, r, "admin-devices.html", map[string]any{
 		"Devices":  devices,
 		"Tenants":  tenants,
 		"Flash":    ok,

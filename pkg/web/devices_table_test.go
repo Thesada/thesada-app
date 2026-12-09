@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -59,17 +60,15 @@ func TestDevicesTableRendersBothViews(t *testing.T) {
 	s.parseTemplates()
 	dev := sampleDevice()
 	user := &service.User{ID: uuid.New(), TenantID: "acme"}
-	base := map[string]interface{}{
+	base := map[string]any{
 		"Devices":   []service.Device{dev},
 		"User":      user,
 		"CSRFToken": "tok",
 		"CSPNonce":  "nonce",
 	}
 	for _, page := range []string{"devices.html", "admin-devices.html"} {
-		data := map[string]interface{}{}
-		for k, v := range base {
-			data[k] = v
-		}
+		data := map[string]any{}
+		maps.Copy(data, base)
 		if page == "admin-devices.html" {
 			data["Tenants"] = []service.Tenant{{ID: "acme"}}
 		}

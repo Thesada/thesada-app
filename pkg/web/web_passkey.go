@@ -123,7 +123,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 	if !s.confirmPassword(w, u, req.Password) {
 		return
 	}
-	opts, token, expires, err := s.services.Auth.BeginPasskeyRegistration(u.TenantID, u)
+	opts, token, expires, held, err := s.services.Auth.BeginPasskeyRegistration(u.TenantID, u)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrPasskeyLimit):
@@ -141,9 +141,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		Expires: expires, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 	})
 	from := "off"
-	if has, err := s.services.Auth.HasPasskeys(u.TenantID, u.ID); err != nil {
-		from = "unknown"
-	} else if has {
+	if held > 0 {
 		from = "added"
 	}
 	slog.Info("auth.passkey.state_change", "from", from, "to", "pending", "user_id", u.ID, "tenant", u.TenantID)
