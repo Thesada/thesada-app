@@ -252,7 +252,7 @@ func (c *Config) validate() error {
 }
 
 // mqttSchemes are the paho schemes that dial raw TCP or TLS. ws and wss are
-// refused: they run gorilla/websocket client framing (GO-2026-6278).
+// refused: they run gorilla/websocket client framing (GO-2026-6278, withdrawn).
 var mqttSchemes = map[string]bool{"tcp": true, "mqtt": true, "tls": true, "ssl": true, "mqtts": true}
 
 // validateMQTTScheme refuses a broker URL whose scheme is not raw TCP or TLS.

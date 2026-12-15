@@ -49,7 +49,7 @@ One Go binary. Goroutines for HTTP, MQTT subscriber, background workers. No micr
 
 ## Requirements
 
-- Go 1.26.11 (the `go` directive in `go.mod`)
+- Go 1.26.12 (the `go` directive in `go.mod`)
 - Postgres 14+
 - Device firmware (thesada-fw) 26.06.1 or later, the first CalVer release (the code floor is 1.4.5, so 1.4.5 to 1.5.0 pass too). Older or unknown firmware gets no file saves, rule pushes or drift snapshots, see "A stored device reply echoes its request id" in [docs/invariants.md](docs/invariants.md)
 - The Tailwind v4 standalone binary, downloaded into `tools/tailwindcss`:

@@ -227,7 +227,7 @@ func TestWebAuthnParties(t *testing.T) {
 
 // TestLoad_MQTTURLScheme pins the broker URL to raw TCP or TLS transports.
 // A ws:// or wss:// URL would route paho through gorilla/websocket client
-// framing (GO-2026-6278), which the govulncheck exclusion relies on never running.
+// framing (GO-2026-6278, withdrawn). The refusal stays until decided otherwise.
 func TestLoad_MQTTURLScheme(t *testing.T) {
 	cases := []struct {
 		url     string
