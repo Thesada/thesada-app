@@ -39,7 +39,7 @@ func TestMatchTOTP_CorruptSecretIsError(t *testing.T) {
 
 func TestAllowTOTPAttempt_EmptyIPSkipsTheCap(t *testing.T) {
 	s := newThrottleSvc()
-	for i := 0; i < loginMaxPerIP+5; i++ {
+	for i := range loginMaxPerIP + 5 {
 		if !s.AllowTOTPAttempt("") {
 			t.Fatalf("empty-ip attempt %d was denied", i+1)
 		}
@@ -48,7 +48,7 @@ func TestAllowTOTPAttempt_EmptyIPSkipsTheCap(t *testing.T) {
 
 func TestAllowTOTPAttempt_PerIPCap(t *testing.T) {
 	s := newThrottleSvc()
-	for i := 0; i < loginMaxPerIP; i++ {
+	for i := range loginMaxPerIP {
 		if !s.AllowTOTPAttempt("198.51.100.8") {
 			t.Fatalf("attempt %d under the cap was denied", i+1)
 		}

@@ -53,7 +53,7 @@ func TestComposePinIsNotBehindNewestTag(t *testing.T) {
 	}
 	var newest [3]int
 	name := ""
-	for _, tag := range strings.Fields(string(out)) {
+	for tag := range strings.FieldsSeq(string(out)) {
 		if v, ok := calVer(tag); ok && less(newest, v) {
 			newest, name = v, tag
 		}

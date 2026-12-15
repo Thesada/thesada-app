@@ -220,9 +220,13 @@ func (p *Provider) Exchange(ctx context.Context, code string, pending *PendingRe
 
 	// Fall back to userinfo when the id_token omitted email (not every IdP
 	// puts email in the id_token for scope=email, this keeps us portable).
+	// OIDC Core 5.3.2: userinfo counts only when its sub equals the id_token sub.
 	if c.Email == "" {
 		ui, err := p.oidc.UserInfo(ctx, oauth2.StaticTokenSource(tok))
 		if err == nil {
+			if ui.Subject == "" || ui.Subject != idTok.Subject {
+				return nil, errors.New("oauth: userinfo subject does not match the id_token")
+			}
 			_ = ui.Claims(&c)
 			if c.Email == "" {
 				c.Email = ui.Email

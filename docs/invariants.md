@@ -48,6 +48,10 @@ both, so no rule here depends on the firmware version.
 | Load from device | shown blank in the editor, as snapshots are |
 | a drift `config.dump` whose sha differs from `config_hash` | stored under the device `config_hash`, as the masked bytes never hash to it. Without a marker under a secret key a mismatch is still dropped |
 | the size check of a staged write | a reported size other than the content's is read back whole and passes only when the copy equals the written content masked the same way |
+| the readback after a timed-out `fs.mv` | the destination passes when it reads back byte for byte or equals the written content masked the same way, a masked copy of the same size included |
+
+A masked compare matches numbers by value and integers exactly, so `2^53+1`
+never passes for `2^53`.
 
 A marker is matched exactly: `(set)x`, `(SET)` or a marker under a key that
 is not secret is a value. A real secret equal to a marker cannot be stored on
@@ -65,12 +69,12 @@ NVS never shows in `config.json` and is asked through `secret.info`.
 
 Not covered: a whole-file save of a config holding `sim_pin` or a LoRa `psk`
 on masked firmware is refused by the guard, as the app cannot ask the device
-about them. Push config keys still works. A `fs.mv` that timed out reads its
-destination back byte for byte, so on masked firmware it reports unknown.
+about them. Push config keys still works.
 
 How verified: `pkg/service/config_secrets_blank_test.go`
 (`TestMaskMarkers_BothFirmwareGenerations`, `TestBlankSecretFields_MarkerIsBlank`,
-`TestBlankMaskMarkers`, `TestMaskedConfigEqual`, `TestSensitiveConfigKey`),
+`TestBlankMaskMarkers`, `TestMaskedConfigEqual`, `TestMaskedConfigEqual_NumbersCompareExactly`,
+`TestSensitiveConfigKey`),
 `pkg/service/secret_fields_test.go` (`TestCheckDeviceSecret_RefusesMarkers`),
 `pkg/service/device_files_secrets_integration_test.go`
 (`a_masked_read_stores_no_secret`, `a_marker_is_never_a_secret_value`),
@@ -80,11 +84,13 @@ How verified: `pkg/service/config_secrets_blank_test.go`
 `TestBrokerHandleInfo_MaskedDumpIsInSync`),
 `pkg/web/admin_config_write_test.go`
 (`TestStagedWrite_MaskedCopyPassesTheSizeCheck`,
-`TestStagedWrite_MaskedCopyThatDiffersFails`),
+`TestStagedWrite_MaskedCopyThatDiffersFails`,
+`TestStagedWrite_MaskedRenameTimeoutReadsBackTheOutcome`,
+`TestStagedWrite_SameSizeMaskedRenameTimeoutReadsBackTheOutcome`),
 `pkg/web/admin_config_masked_integration_test.go` (`TestMaskedConfigWrite`
 for both firmware generations, `TestMaskedConfigLoad`).
 
-Dated 2026-11-19
+Dated 2026-11-27
 
 Source: `pkg/service/config_secrets_blank.go`, `pkg/service/secret.go`,
 `pkg/mqtt/mqtt_snapshot.go`, `pkg/web/admin_config.go`.
@@ -107,7 +113,9 @@ back to defaults. `fs.mv` prints its failure with `ok:true`, so only a
 `Renamed` line counts. An `fs.mv` whose reply timed out is settled by
 reading back: the staging copy still there means no rename, and the
 rename counts only when `<path>` reads back byte for byte as the content,
-otherwise the outcome is reported unknown. The worker renews its claim
+or on masked firmware equals it masked the same way, otherwise the outcome
+is reported unknown. The write claim lasts for the worst case of every step,
+both masked reads included. The worker renews its claim
 before its first step, and aborts if another write took over meanwhile.
 Config snapshots are keyed `config.json` without a slash, and firmware
 refuses a path without one, so `stagedWrite` sends that key to the device
@@ -115,9 +123,11 @@ as `/config.json` while the snapshot row keeps its key. Paths with whitespace, `
 before anything is sent, since the device shell splits and globs them.
 Paths on `/sd` are refused too, because FAT rename does not replace an
 existing file. A command from the config page CLI box that can change
-`config.json` takes the same claim. Not covered: a second app instance
-(the claim is in memory), a hand-typed `fs.*` command on another file from
-the CLI box, and anything sent from the MQTT shell page.
+`config.json` takes the same claim, and so do a pair issue and a delete or
+revoke, whose pre-emptive clear flips `mqtt.port`. Not covered: a second app
+instance (the claim is in memory) and a hand-typed `fs.*` command on another
+file from the CLI box. The super-admin MQTT shell is an exception, see the
+device WiFi credential state model.
 
 How enforced: `claimDeviceWrite` and `stagedWrite` in
 `pkg/web/admin_config.go`, tested in `admin_config_write_test.go`
@@ -125,7 +135,7 @@ How enforced: `claimDeviceWrite` and `stagedWrite` in
 `admin_config_integration_test.go` (the same over a real broker, plus
 the 409 for an overlapping write).
 
-Dated 2026-11-19
+Dated 2026-11-27
 
 ### A stored device reply echoes its request id
 
@@ -252,8 +262,9 @@ label is authority - and the device-facing endpoints are unaffected, because
 they address the row by its primary key. The visible cost is on the claim form:
 while both rows are claimable the owner's claim is refused as ambiguous. It
 resolves as soon as only one row can still be claimed, and the operator remedy
-is the same revoke, after which the device mints a fresh token on its next
-portal session and the photographed one is worthless.
+is the same revoke. The device never rotates its seeded claim code, so the
+photographed one stays valid until the unit is reflashed with a new code
+(`flash-provision.sh --force`).
 
 Claiming is a web form (`authmw.RequireAuth` + `csrf.Middleware`) and
 `POST /api/v1/devices/claim` (`RequireAuthJSON`; a cookie caller still passes
@@ -365,13 +376,26 @@ Source: `pkg/mqtt/dynsec.go`, `pkg/web/admin_devices_bulk.go`.
 
 `/devices/{id}/rules` never accepts Lua from the browser. `rulesgen.Parse`
 refuses any block outside `thesada_tenant_rules` and `thesada_tenant_rule`,
-bounds every field (32 rules, 40-byte names, 120-byte messages, lowercase
+any input on a rule block, any root input but `RULES` and any block after the
+root, so no block the editor cannot load is ever saved. It bounds every field (32 rules, 40-byte names, 120-byte messages, lowercase
 codes), and `rulesgen.LuaString` writes each user string as a quoted literal
 with quote, backslash and every control byte escaped. Push loads the saved
 workspace and generates the Lua again, so a stored `lua_content` is never
 trusted. The output keeps the firmware conventions: one alert per firing
 through `Telegram.broadcast(msg, code)` with the MQTT fallback, string
-methods only.
+methods only. A probe without `temp_c`, a channel without `current_a` and a
+reading without a name never abort the handler: the rule clears for that
+probe and the message falls back to the address or the list position.
+
+A push holds the device write claim through the write and `lua.reload`, so
+no config write lands between them. It writes two `rules.tenant_push` audit
+rows with the same `push_id`: a `pending` row once the claim is held and
+before the first device write, then one when the push ended with `status`,
+`written`, `reloaded` and the error. `admin_audit` is append-only, so a
+`pending` row with no second row is a push the process did not finish (crash,
+restart), and a refused push writes neither. The push
+entry is owned by its device and pruned with the request store, and a
+finished push reads the same on every poll until then.
 
 Who: an operator, a tenant admin (`users.is_admin`) of the device's tenant,
 or the device owner may save and push. Any other tenant user sees the editor
@@ -397,8 +421,9 @@ rule blocks.
 How enforced: `pkg/rulesgen` goldens, a hostile-string golden and a Lua run
 of the generated script against firmware mocks (skipped without `lua`),
 `TestDeviceRules_RolesSaveAndRefusals`, `TestDeviceRules_PushWritesServerLuaAndReloads`,
+`TestDeviceRules_PushHandlerHoldsTheClaimAndAuditsBeforeAndAfter`,
 `TestDeviceRules_OperatorHandoverNeedsRules`, `TestAdminRules_TenantSlotNeedsTakeover`, `TestAdminRules_TenantSaveRacingAnAdminSaveWins`, `TestTenantRulesScriptSeedsRootForHandover`
-(node harness), and the cross-tenant cases for every `/devices/{id}/rules` route.
+(node harness, also an error answer shown as text), and the cross-tenant cases for every `/devices/{id}/rules` route.
 
 Dated 2026-11-20
 Source: `pkg/rulesgen/`, `pkg/web/device_rules.go`, `pkg/web/admin_rules.go`,
@@ -415,7 +440,10 @@ A new user (including a waitlist conversion), a device id the tenant does
 not already have (including a reassign into that tenant), and a new alert
 are refused at the cap. An update of an existing device still lands, and a
 duplicate alert still dedups. Zero turns that one cap off. The admin tenant
-list shows count against cap before the refusal.
+list shows the user, device and alerts-per-day counts against their caps
+before the refusal. It does not show the trend rule count.
+
+Dated 2026-12-05
 
 Source: `pkg/service/quota.go`, `pkg/web/templates/admin-tenants.html`.
 
@@ -471,7 +499,11 @@ Service-layer tenant scoping is additionally covered by
 `pkg/service/*_integration_test.go` (e.g. `DeviceService` cross-tenant
 `GetByID` / `ListByTenant` / tombstone isolation), which spin a throwaway
 TimescaleDB via `pkg/service/servicetest` and run under `make
-test-integration`.
+test-integration`. `servicetest.Start` migrates once per test binary into a
+template database and hands each test a fresh copy under the same name,
+owner and database ACL, so tests that use it run one at a time. With Ryuk
+disabled nothing reaps a shared container, so each `Start` runs its own and
+its cleanup terminates it.
 
 The acceptance test passes and the `THESADA_APPLY_RLS_POLICIES` gate was
 removed; `0016` now applies on every deploy (`gatedMigrations` is empty),
@@ -481,16 +513,25 @@ Source: `pkg/db/tenant.go` (helpers), `pkg/db/pools.go`,
 `migrations/0001_init.sql`, `scripts/check-pools-app.sh`,
 `scripts/pools-app-allowlist.txt`, `pkg/db/rls_integration_test.go`.
 
-### Cross-tenant getters are named `*Any` and live behind `RequireSuperAdmin`
+### Cross-tenant getters are gated by the caller, most are named `*Any`
 
-Naming convention: every service method that reads outside the
-caller's tenant ends in `Any` (e.g. `GetByIDAny`, `ListDevicesAny`).
-Every call site is wrapped in `RequireSuperAdmin` middleware. The
-naming makes audit-by-grep practical; the middleware enforces.
+Naming convention: a service method that reads outside the caller's
+tenant ends in `Any` (e.g. `GetByIDAny`, `GetByIDsAny`). The gate sits at
+the call site and is not the same everywhere:
 
-How enforced: reviewers grep for new `*Any` methods at PR time, check
-call site is wrapped. Comments on the service method state the
-super-admin requirement.
+| Callers | Gate |
+|---|---|
+| `/admin` handlers, `POST /api/v1/devices/{id}/pair` | `RequireSuperAdmin` / `RequireSuperAdminJSON` |
+| `/devices/{id}` pages (`deviceInScope`) | `authz.Can` on a cross-tenant action, else the effective tenant only |
+| passkey and TOTP login steps (`BeginPasskeyLoginAny`, `FinishTOTPLoginAny` and the like) | no session yet, pre-auth by design: the challenge token stands in |
+| background sweeps (`RaiseAbsencesAny`, `RaiseCertExpiriesAny`) | no request |
+
+Not every cross-tenant reader carries the suffix, for example
+`DeviceService.ListAllForAdmin`, `TenantService.List`, `AuditService.List`
+and `EnrollmentService.ClaimedTenants`.
+
+How enforced: reviewers check the gate at each new call site of a
+cross-tenant reader at PR time.
 
 How verified: `pkg/authmw/authmw_test.go` proves the gate redirects
 anonymous callers and 404s non-super users; `pkg/web/routes_test.go`
@@ -500,7 +541,28 @@ without its wrapper. The JSON `/api/v1` gates
 (`RequireAuthJSON` / `RequireSuperAdminJSON`) return 401/403 instead of a
 redirect/404 and are covered by `pkg/authmw/apiauth_test.go`.
 
-Source: `pkg/authmw/` middleware, service files.
+Dated 2026-12-05
+
+Source: `pkg/authmw/` middleware, `pkg/web/web_device.go::deviceInScope`,
+service files.
+
+### A login redirect returns only to a same-origin path
+
+An anonymous GET that hits `RequireAuth` or `RequireSuperAdmin` goes to
+`/login?rt=<path and query>`, so a logged-out claim scan lands back on the
+prefilled claim form. The login form, the password POST, the TOTP and
+passkey step (cookie `login_rt` on `/login`) and the OIDC start all vet `rt`
+with `oauth.IsSafeReturnTo`. An absolute, scheme-relative or backslash
+target is dropped and the login lands on `/devices`. htmx and non-GET
+requests get a bare `/login`. A magic link does not carry `rt`. A challenge
+without `rt` expires an earlier `login_rt`, so the target of an abandoned
+challenge never rides a later login.
+
+How verified: `pkg/authmw/authmw_test.go` (`TestLoginURL_KeepsSafeReturnTarget`),
+`pkg/web/login_return_integration_test.go` (claim scan through password and
+TOTP login, off-site targets refused, an abandoned challenge's target dropped).
+
+Source: `pkg/authmw/authmw.go::LoginURL`, `pkg/web/web_auth.go`, `pkg/web/web_totp.go`.
 
 ### MQTT cross-tenant read default OFF for new tenants
 
@@ -511,11 +573,18 @@ devices get `thesada/<tenant>/#` subscribe scope, never `thesada/#`.
 When the admin UI for this setting ships, it must require a second
 confirmation, write an audit log entry, and re-pair every device in
 the tenant (revoke + reissue dynsec roles) on toggle. Today the
-setting is only flippable via direct DB write; the runtime effect is
-real on every pair operation.
+setting is only flippable via direct DB write. The app reads it from a
+settings cache loaded at start, so the write needs an app restart, and then
+applies on the next pair operation.
+
+The setting does not cover the shared `homeassistant/#` discovery tree:
+every device role in every tenant can publish and subscribe it.
+
+Dated 2026-12-05
 
 Source: `pkg/web/admin_pair.go::dynsecSettingCrossTenantRead`,
-`pkg/web/admin_pair.go::dynsecDeviceACLs`.
+`pkg/web/admin_pair.go::dynsecDeviceACLs`,
+`pkg/service/settings.go` (`Refresh`, `GetBool`).
 
 ### MQTT topic tenant must match the device's active pairing tenant
 
@@ -562,7 +631,11 @@ the new tenant.
 
 0040 runs its data steps as `thesada_app_admin`, because the migrate role
 owns these FORCE RLS tables without bypassing RLS and would see no rows.
-Tests migrate as that same role shape (`servicetest.BootstrapProdRoles`).
+Since 0051 that role is `thesada_app_migrate`, and the runtime role
+`thesada_app` owns nothing and is not a member of `thesada_app_admin`
+(docs/runbook.md, Migrations). Tests migrate as that same role shape
+(`servicetest.BootstrapProdRoles`), and
+`migrations/role_split_integration_test.go` checks it fresh and on upgrade.
 
 How verified: `pkg/service/certificate_integration_test.go` -
 `ActivePairingTenants` discovers every paired tenant cross-tenant, a
@@ -684,23 +757,54 @@ passkeys do not count. The counter `UPDATE` is guarded the same way, so
 of two parallel assertions only one lands. A refused assertion counts
 toward the five tries a challenge allows, and the per-IP cap is the TOTP
 one. The relying party ID and origins come from `THESADA_WEBAUTHN_RP_ID`
-and `THESADA_WEBAUTHN_ORIGINS`, defaulting from `THESADA_BASE_URL`. A
+and `THESADA_WEBAUTHN_ORIGINS`, defaulting from `THESADA_BASE_URL`. An RP ID with a scheme or a port, or one that is not each origin's host or a parent domain of it, stops the boot (`pkg/config/config_test.go`). Any other
 config the library refuses turns passkeys off with a warning, it does not
 stop the boot. A passkey-only account still gets its challenge then, and the
 second-factor page says passkeys are off instead of rendering no way on. Both tables are tenant scoped by RLS through `users`.
 
+A ceremony is taken only by its own kind and user. A finish that finds none
+(a double click, a finish without a begin) is `ErrNoCeremony`: the login
+answers 409, keeps the pending cookie and the challenge, and the next try
+works. Only an expired ceremony or challenge sends the user back to
+`/login`. `HasPasskeys` answers `ErrNotFound` for a user the tenant cannot
+see, like `TOTPSecret`, and a lookup error is never "no keys". Expired
+ceremonies and second-factor challenges are pruned every 15 minutes
+(`StartChallengePruner`). With passkeys off, the settings begin answers 503
+before it checks the password, so it spends no reauth attempt. A capped
+`POST /login/totp` answers 429 without a factor lookup. `thesada_app`
+holds no UPDATE grant of its own on `user_passkeys` (0050), the counter
+update runs as `thesada_app_admin`. Since 0051 `thesada_app` is no member
+of `thesada_app_admin` either, migrations run as `thesada_app_migrate`.
+
+A super-admin clears a locked-out user's second factor from the tenant user
+edit page (`POST /admin/tenants/{slug}/users/{user_id}/clear-2fa`): TOTP off,
+every passkey and open challenge gone, the password and sessions kept, one
+`user.clear_second_factor` audit row with what was removed.
+
 How verified: `pkg/service/auth_passkey_integration_test.go` runs a
 software authenticator (`pkg/webauthntest`) through enroll, login, a
 replayed counter, an assertion for another challenge, a duplicate
-credential, removal, and RLS between tenants. `pkg/web/web_passkey_integration_test.go`
-checks the browser contract including CSRF on the JSON ceremonies, and
-`pkg/api/v1/auth_passkey_integration_test.go` that a passkey-only account
-gets `passkey_required` on both JSON logins. `pkg/web/cross_tenant_integration_test.go`
-covers key removal across tenants.
+credential, removal, and RLS between tenants.
+`pkg/service/auth_passkey_contract_integration_test.go` checks two parallel
+assertions with one counter (one winner), 0 after 0, five refused
+assertions ending the challenge, another user's key, a wrong origin, RP ID
+or `crossOrigin`, a `userHandle` naming another user, ceremony kind and
+user pinning, `HasPasskeys` errors, the replay log fields, the prune, the
+grant and indexes, and the operator clear. `pkg/web/web_passkey_integration_test.go`
+and `pkg/web/web_passkey_hygiene_integration_test.go` check the browser
+contract: CSRF on every JSON ceremony, the per-IP 429 on login begin and
+finish, the double click, the rate-limited removal, the passkeys-off 503,
+the 429 without a lookup, and the admin clear with its audit row.
+`pkg/api/v1/auth_passkey_integration_test.go` checks that a passkey-only
+account gets `passkey_required` on both JSON logins and an account with TOTP
+and a key gets `totp_required`. `pkg/web/cross_tenant_integration_test.go`
+covers key removal across tenants. `auth_passkey.go` and `auth_totp.go` sit
+under the coverage gate (`scripts/check-coverage.sh`).
 
 Source: `pkg/service/auth_passkey.go`, `pkg/web/web_passkey.go`,
-`pkg/web/web_totp.go`, `pkg/api/v1/auth.go`, `pkg/config/config.go`,
-`migrations/0042_user_passkeys.sql`.
+`pkg/web/web_totp.go`, `pkg/web/admin.go`, `pkg/api/v1/auth.go`,
+`pkg/config/config.go`, `migrations/0042_user_passkeys.sql`,
+`migrations/0050_second_factor_hygiene.sql`.
 
 ### Password verification is constant-time across account existence
 
@@ -772,8 +876,8 @@ consumes the reset token and writes the new password hash in that same
 transaction, so a reset token sets at most one password.
 
 How enforced: reviewers grep for new SELECT-then-UPDATE patterns on
-magic_link_tokens / password_reset_tokens. New token-consume paths
-follow the same pattern.
+`magic_link_tokens`, which holds login and reset tokens, told apart by
+its `purpose` column. New token-consume paths follow the same pattern.
 
 How verified: `pkg/service/auth_integration_test.go` - login token
 consumed twice returns `ErrNotFound` on the second call, an 8-way
@@ -781,6 +885,8 @@ concurrent consume of one token yields exactly one winner, and a second
 `ResetPassword` with a spent token is refused.
 `pkg/web/reset_password_integration_test.go` races 8 POSTs of one reset
 link and expects exactly one password change.
+
+Dated 2026-12-05
 
 Source: `pkg/service/auth_magiclink.go::consumeLinkToken`, `ResetPassword`.
 
@@ -928,7 +1034,8 @@ relocated onto a device row (or the reverse) and still decrypt. Rotating
 a default is one write plus a fan-out; devices with an override are
 excluded from that fan-out by `ProvisionTargets`, and each target is checked
 again under the device row lock right before its push, so a pinned device is
-never quietly re-pointed by a tenant-level rotation.
+never quietly re-pointed by a tenant-level rotation. The check commits before
+the push, and an override written during the push is sent after it.
 
 The legacy bare `wifi.password` names no network. A current device read
 re-keys a device's bare row once to `wifi.password:<primary SSID>` of that
@@ -948,8 +1055,14 @@ Tenant WiFi defaults are always per-SSID, and the operator names the network
 on the tenant page rather than typing a storage key.
 
 Config hygiene: the write path never persists plaintext secrets in
-`device_files` / `device_file_history` (legacy pre-backfill
-`device_file_history` rows may still hold plaintext - see Residual).
+`device_files` / `device_file_history`. A row stored before its key
+matched the pattern keeps the value until `thesada-app reblank-configs`
+(`ReblankStoredConfigs`) runs. It re-blanks every stored `config.json`
+row, current and history, in place under its sha, and leaves a current
+row that still holds a value `backfill-secrets` moves to the store.
+It reads by `device_pk` through `db.WithAdminAudit`: a history row keeps
+the tenant it was written under and `Reassign` moves only the device, so
+a tenant tx would miss a moved device's older rows.
 `DeviceFilesService.Upsert` is the single
 chokepoint every ingest + app-write path funnels through; for
 `config.json` it blanks the sensitive leaves (`blankConfigSecrets`:
@@ -994,8 +1107,8 @@ the device's stored config. Root-KEK rotation (`rotate-kek` /
 never touches value ciphertext. Existing devices migrate via
 `backfill-secrets` (`BackfillDeviceSecrets`): extract plaintext from the
 stored config, `SetSecret`, re-blank. KEK-in-env is v1; KMS is the later
-follow-up. Residual: backfill does not purge plaintext from older
-`device_file_history` rows.
+follow-up. `backfill-secrets` reads only the current row, older
+`device_file_history` rows are re-blanked by `reblank-configs`.
 
 How verified: `pkg/secrets/secrets_test.go` (crypto core: round-trip,
 tamper / wrong-key / wrong-AAD reject, nonce freshness),
@@ -1008,9 +1121,13 @@ passthrough + extract inverse), `pkg/service/device_files_integration_test.go`
 (`config_json_secrets_blanked_sha_preserved`),
 `pkg/service/secret_phase7_integration_test.go` (rotation: old-key-fails /
 new-key-works / kek_version bump; backfill: extract -> encrypt -> re-blank,
-idempotent), `pkg/service/secret_fields_test.go` (`FirmwareSecretField`
-mapping), `pkg/web/provision_test.go` (pair-time provision loop:
-ordering, skip-unset, no-SSID skip, reveal-error + push-fail abort),
+idempotent), `pkg/service/config_reblank_integration_test.go` (re-blank:
+current and history rows under their sha, a row backfill still needs left,
+an unparseable row counted, other files untouched, idempotent, the
+old-tenant history of a reassigned device),
+`pkg/service/secret_fields_test.go` (`FirmwareSecretField` mapping),
+`pkg/web/provision_test.go` (pair-time provision loop: ordering,
+skip-unset, no-SSID skip, reveal-error + push-fail abort),
 `pkg/web/admin_secrets_integration_test.go` (write-only POST stores +
 round-trips, rejects empty/unknown),
 `pkg/service/secret_tenant_integration_test.go` (precedence: inherit,
@@ -1026,16 +1143,19 @@ sim. The tenant-secret HTTP handlers
 level; the fan-out counting and the redirect messages rest on the
 service-level tests underneath them.
 
+Dated 2026-11-27
+
 Source: `pkg/secrets/secrets.go`, `pkg/service/secret.go`
 (`SecretFields`, `FirmwareSecretField`, `Reveal`, `RotateRootKEK`),
 `pkg/service/tenant.go` (`Create` DEK provisioning),
 `pkg/service/config_secrets_blank.go`, `pkg/service/secret_backfill.go`,
+`pkg/service/config_reblank.go`,
 `pkg/service/device_files.go` (`Upsert` blanking chokepoint),
 `pkg/web/admin_pair.go` (`pushSecret` provisioning),
 `pkg/web/admin_secrets.go` (write-only UI),
 `migrations/0023_device_config_secrets.sql`, `pkg/config/config.go`
 (`DeviceConfigKEK` + `_NEW`), `cmd/thesada-app/main.go`
-(`service.New` error surface, `backfill-secrets` + `rotate-kek`),
+(`service.New` error surface, `backfill-secrets`, `reblank-configs`, `rotate-kek`),
 `docs/security.md` (operator runbook).
 
 ### Device WiFi credentials: one state model over NVS, config.json and the app store
@@ -1074,19 +1194,22 @@ Rules:
 
 | Rule | Why |
 |---|---|
+| A `config.json` write that lists one SSID twice (byte for byte) is refused, and so is a `config.set` of an SSID another stored network uses (as `wifi.networks.N.ssid` or inside a whole `wifi.networks.N` object) or of a `wifi.networks` array with a repeat | each SSID keys one stored password, in the app store and in NVS, so two networks with one SSID cannot keep two passwords (decision 2026-11-27) |
+| A password inside a URL (`scheme://user:password@`, an empty one too) is blanked to `user:@` in every stored snapshot and history row, and a `config.json` write or `config.set` carrying one is refused | no store field or firmware secret key exists for it, so the app neither keeps it in plaintext nor sends it. Set it over serial |
 | A device read stores a secret only for a field the store has nothing for: no device row and no tenant default the device inherits | a stale plaintext or an explicit `""` in `config.json` must never replace the value NVS holds. A device on the tenant default stays inherited |
 | `device_config_secrets` never holds `""`: `SetSecret` and `SetTenantSecret` return `ErrEmptySecret`, and a CHECK refuses a 28-byte blob (the AES-GCM sealing of nothing) | an empty value used to count as an override, so tenant rotation skipped the device and provisioning pushed the empty value |
 | A marker is a fact about the file only. `SetSecret`, provisioning and Clear on device never touch markers | what NVS holds is the guard's own question, asked at write time |
-| The `config.json` write guard passes an empty WiFi password only for a current marker and a correlated `secret.info` reporting nothing in NVS for that field. It passes an empty scalar secret (`mqtt.password`, `telegram.bot_token`, `web.password`, `wifi.ap_password`) only when a correlated `secret.info` reports it in NVS. One `secret.info` per guard run. NVS holding a WiFi password, a scalar not in NVS, `secret.info` failing, answering without the `req_id` or not telling two SSIDs apart refuses with its own message naming the field. `null` counts as empty. An empty sensitive leaf the store has no field for (`cellular.sim_pin`, `lora.meshtastic.psk`) is refused by its path, since nothing on the device can be asked about it. The guard works the same with the KEK unset | the marker describes the file the write replaces, NVS is what the firmware reads first, so an empty scalar beside an NVS value changes nothing on the device |
+| The `config.json` write guard passes an empty WiFi password only for a current marker and a correlated `secret.info` reporting nothing in NVS for that field. It passes an empty scalar secret (`mqtt.password`, `telegram.bot_token`, `web.password`, `wifi.ap_password`) only when a correlated `secret.info` reports it in NVS. One `secret.info` per guard run. NVS holding a WiFi password, a scalar not in NVS, `secret.info` failing, answering without the `req_id` or not telling two SSIDs apart refuses with its own message naming the field. `null` counts as empty. An empty sensitive leaf the store has no field for (`cellular.sim_pin`, `lora.meshtastic.psk`) is refused by its path, since nothing on the device can be asked about it. The refusal for `cellular.sim_pin` says to type the PIN in again, as no snapshot keeps it. The guard works the same with the KEK unset | the marker describes the file the write replaces, NVS is what the firmware reads first, so an empty scalar beside an NVS value changes nothing on the device |
 | The guard runs at enqueue and again in the worker under the claim, right before the first chunk, each time with its own `secret.info`. A marker lookup has a 10 s deadline, `secret.info` 5 s, and the worker renews its claim after the guard or sends nothing | a marker can go stale and NVS can gain a password while a write waits, and a stalled lookup must not let a second write take the device |
 | `config_changed_at` is set by every `config.json` write (after the write-time guard and before the first chunk, nothing is sent when that fails, and again once the rename is confirmed, before its own refresh), every config-changing CLI command (before it is sent and again after it answers) and a failed or unknown rename. The mark before sending stamps now plus the claim's lifetime, the later marks stamp now, or the stamp the first mark replaced while that is still ahead. No mark moves the stamp earlier than one still ahead | a write whose refresh then fails still leaves every older marker stale, and a read of the old file during the change stays stale when the mark after it fails, so the guard fails closed |
 | A device read carries its start, taken from the database clock before the request goes out. A stale read writes nothing, is logged as `device.read.stale_dropped`, and `UpsertFromDevice` reports it not stored (nil error), so the drift pull logs `device_file saved` only for a stored snapshot | the check, the legacy re-key, the gap fill, the markers and the snapshot run in one transaction under `SELECT ... FOR UPDATE` on the device row, so a change cannot land between them, and a refresh that fails part way rolls back whole |
 | A failed store after a confirmed `config.json` write marks the request failed. For any other file the snapshot row is not load-bearing: the failure is logged and the write stands, so the rules push still reloads | the guard depends on the `config.json` refresh, nothing depends on a script snapshot |
 | A config-changing CLI command (`config.*` apart from `config.dump`, `fs.format`, `ota.*` apart from `ota.status` as a firmware update can migrate the file, any `fs.*` naming `config.json` or holding `*` or `?`, since a glob in a `/.` directory reaches past the firmware's root skip) takes the device write claim, 409 while a write holds it | a staged write that already passed the guard cannot be overtaken by a command that sets a password |
+| A pair issue takes the device write claim for its whole run and is refused with nothing changed (`pair_busy`) while a write holds it. Its `config.set mqtt.port` is marked like a config-changing CLI command, before it is sent (nothing is sent when that fails) and after it answers. A single, bulk or tenant delete and an admin revoke take the claim before their first irreversible step and hold it for `clearClaimTTL` (about 112 s, never renewed), sized for the pre-emptive clear with room for the steps after it. While a write holds it, nothing is changed: a single delete is refused (`device_busy`), a revoke too (`pair_busy`), and a bulk or tenant delete counts the device as not deleted, so a tenant delete keeps the tenant. The pre-emptive port flip of a delete or revoke stamps `config_changed_at` now plus its send window before it is sent, nothing is sent when that fails, and does not await the reply, so the window lapses on its own | both change `config.json` on the device (`TestAdminPairIssue_ClaimsTheDeviceAndStampsConfig`, `TestPreemptiveCertClear_StampsConfig`, `TestPreemptiveClear_RefusedWhileAWriteRuns`, `TestCascadeDelete_BusyDeviceGetsNoMQTTCommands`) |
 | A bulk OTA from the devices page takes the device write claim for the publish (a device with a write running is skipped and counted failed) and stamps `config_changed_at` now plus 15 minutes before it publishes, nothing is sent when that fails. A config write or command inside those 15 minutes ends its own window, not the OTA's, so its confirmed write is not stored as a read until the OTA window ends | the device downloads, flashes and reboots after the publish where the app cannot see it, and the new firmware can migrate `config.json` |
 | The bare legacy `wifi.password` row is re-keyed once to `wifi.password:<primary SSID>`: decrypt under the old AAD, encrypt under the new one with `rekeyed = true`, delete the bare row, in one tx under the device row lock. Every other write of a device row (Set, gap fill) stores `rekeyed = false`, so the flag means the re-key wrote the row and nothing since (0049, rows before it read false). A per-SSID row already there wins and the bare row is deleted, logged with device and field. When the stored `config.json` (the snapshot before this read or confirmed write) names a primary SSID other than the read's, the bare row is deleted and audited `device_secret.legacy_wifi_dropped`, never re-keyed. Blind spot: the bare row carries no SSID, so a primary that changed before the first snapshot the app holds, or changed and changed back between two reads, reads as unchanged. No stored snapshot, or one that names no network, also re-keys. A tenant default for that network does not count as such a row: the legacy value becomes a device override, so the store matches what the device holds, and later tenant rotations of that network skip the device until the override is removed. A bare row left (no SSID known, or it does not decrypt) is inert: not provisioned, not read, no override in `ProvisionTargets` / `ProvisionTargetCounts`, listed on the secrets page for Clear, refused by Clear on device | the bare key names no network, and three operations each used to infer one |
 | Provisioning never sends an empty or unset value, and `pushSecret` refuses `""` itself | `secret.set <field> ""` clears NVS and can take a remote device off WiFi |
-| A tenant default fan-out checks each target for an override again at push time, holding the device row lock across the check and the push (`PushUnlessOverridden`). A device overridden since `ProvisionTargets` is skipped and counted `overridden`, not `pushed`. Each target runs under its own `fanOutPerDeviceBudget` (15 s) for the lock wait and the push, so a device stuck on its row lock is counted `skipped` alone and the sweep goes on | `SetSecret` takes the same lock, so an override cannot land between the check and the push and be overwritten in NVS by the default |
+| A tenant default fan-out checks each target for an override again under the device row lock and commits before the push (`PushUnlessOverridden`), so no row lock is held across the device round trip. A device overridden since `ProvisionTargets` is skipped and counted `overridden`, not `pushed`. After a push the device answered ok, the field is resolved again: an override written during the push is sent after it and counted `overridden`, a newer default is sent after it and counted `pushed`, at most two such sends. A device whose field cannot be resolved again after a send, or still changes after the second resend, is counted `unconfirmed`, never `pushed` or `overridden`, logged `tenant_secret.fanout_recheck_failed`, and the flash reports a partial push. Each target runs under its own `fanOutPerDeviceBudget` (15 s) for the lock wait and the sends, so a device stuck on its row lock is counted `skipped` alone and the sweep goes on | a row lock held across a push of up to 10 s blocked every telemetry and alert insert and the `last_seen_at` update of that device, and an override written during the push must not be left under the default in NVS. A device that may hold an older value than the store must not read as pushed |
 | Clear on device is its own action on the secrets page, behind a confirm, only with the store on, audited as `device_secret.clear_nvs` with `verified`, `store_dropped` and `store_replaced`. A field without blanks goes as `secret.clear <field>`, and only its `secret cleared` line counts. A field whose SSID holds a blank goes as binary `secret.set` with an empty value (`Secret::set` clears on empty), then `secret.info` must not report it in NVS. An unverified, uncorrelated or failed clear keeps the row. A WiFi password that resolves to a tenant default is refused before anything is sent: set a device override or clear the tenant default first | the device shell splits `secret.clear` on blanks, every `secret.set` reply says stored, a clear too, and a tenant default has no device row to drop and comes back on the next provision |
 | After Provision to device the app reads `secret.info` and reports every pushed field the device does not hold in NVS. No answer, an uncorrelated answer, a key the report repeats, or two fields one key stands for (SSIDs that differ only by trailing blanks) are reported as not verified | every transport answers `secret stored in NVS`, also for a clear |
 | A device reassign moves its open markers to the new tenant and deletes its device-level secrets, in the same admin transaction. A reassign to the device's own tenant writes nothing | rows tagged with the old tenant would make every later read for the device fail under RLS, and the secrets are AAD-bound to the old tenant. The new tenant provisions anew |
@@ -1102,6 +1225,10 @@ pair and tenant rotation trust the `secret.set` reply and do not read
 `secret.info`, a write can still land an empty password for a network a
 drift pull saw locked after the guard ran, and a device whose bare row no
 read or sweep has re-keyed yet provisions no WiFi password until one does.
+Exception: the super-admin MQTT shell publishes verbatim to any topic under
+the tenant tree with neither claim, stamp nor `configSetRefusal`. It is
+super-admin only, rate limited to 20 publishes in 10 s and audited, and is
+the raw tool for when the guarded paths are wrong.
 
 How verified, per cell:
 
@@ -1110,14 +1237,14 @@ How verified, per cell:
 | Current read: gap fill, markers, re-key | `pkg/service/device_files_secrets_integration_test.go` (`a_read_fills_gaps_and_records_open_networks`, `an_empty_or_stale_password_never_overwrites_a_stored_one`, `an_empty_password_is_marked_open_whatever_the_store_holds`, `tenant_default_stays_inherited`, `a_password_in_a_current_read_clears_the_marker`, `a_legacy_password_is_rekeyed_to_the_primary_ssid`, `a_failed_refresh_rolls_back_whole`, `feature_off_still_blanks_and_orders`), `TestLegacyWifi/a_read_with_the_stored_primary_rekeys_it`, `TestLegacyWifi/a_new_primary_drops_the_bare_row_drift`, `TestLegacyWifi/a_new_primary_drops_the_bare_row_write` |
 | Stale read | `a_stale_read_writes_nothing`, `TestBrokerDriftStaleReadLogsNoSave`, `an_older_read_after_a_newer_one_is_dropped`, `a_marker_older_than_a_config_change_does_not_count`, `a_new_service_instance_still_refuses_a_stale_marker`, `TestLegacyWifi/a_stale_read_rekeys_nothing` |
 | Set | `set_secret_does_not_change_the_file_fact`, `set_secret_beside_a_read_does_not_deadlock`, `an_empty_value_is_not_a_secret`, `TestLegacyWifi/set_secret_refuses_the_bare_field` |
-| Guard | `pkg/web/open_wifi_guard_integration_test.go` (`guard_passes_when_secret_info_reports_nothing_in_nvs`, `guard_refuses_when_nvs_holds_a_password`, `guard_refuses_when_secret_info_is_uncorrelated`, `guard_refuses_when_secret_info_fails`, `a_password_provisioned_after_the_open_read_is_refused_at_write_time`), `pkg/web/admin_config_integration_test.go` (`TestAdminConfigWrite_GuardRunsAgainAtWriteTime`, `TestAdminConfigWrite_StaleMarkerRefusedAfterRestart`, `TestAdminConfigLoad_RefreshesMarkers`), `pkg/web/admin_config_blank_integration_test.go` (`TestBlankSecretGuard_Scalars`, `TestBlankSecretGuard_StoreOff`), `pkg/web/admin_config_restore_test.go`, `pkg/service/config_secrets_blank_test.go` (`TestSensitiveConfigKey`, `TestBlankSecretFields_NullIsEmpty`) |
+| Guard | `pkg/web/open_wifi_guard_integration_test.go` (`guard_passes_when_secret_info_reports_nothing_in_nvs`, `guard_refuses_when_nvs_holds_a_password`, `guard_refuses_when_secret_info_is_uncorrelated`, `guard_refuses_when_secret_info_fails`, `a_password_provisioned_after_the_open_read_is_refused_at_write_time`), `pkg/web/admin_config_integration_test.go` (`TestAdminConfigWrite_GuardRunsAgainAtWriteTime`, `TestAdminConfigWrite_StaleMarkerRefusedAfterRestart`, `TestAdminConfigLoad_RefreshesMarkers`), `pkg/web/admin_config_blank_integration_test.go` (`TestBlankSecretGuard_Scalars`, `TestBlankSecretGuard_StoreOff`), `pkg/web/admin_config_restore_test.go`, `pkg/web/admin_config_refusal_test.go` (`TestConfigWriteRefusal_EmptySimPinSaysToTypeItAgain`), `pkg/service/config_secrets_blank_test.go` (`TestSensitiveConfigKey`, `TestBlankSecretFields_NullIsEmpty`) |
 | Write, CLI command, rename | `TestAdminConfigWrite_RefreshesTheSecretStore`, `TestAdminConfigCmd_ConfigRenameMakesMarkersStale`, `TestAdminConfigCmd_ConfigChangeIs409WhileAWriteRuns`, `TestAdminConfigWrite_UnknownRenameMarksConfigChanged`, `TestAdminConfigWrite_MarksChangeBeforeSending`, `TestAdminConfigWrite_FailedMarkAfterRenameKeepsMarkersStale`, `TestAdminConfigWrite_SnapshotFailureKeepsOtherWrites`, `TestAdminBulkOTA_CountsAsAConfigChange`, `TestAdminBulkOTA_LaterConfigChangeKeepsTheWindow` |
-| Provision | `pkg/web/provision_test.go`, `TestAdminDeviceSecretsProvision_Integration`, `pkg/web/tenant_fanout_override_integration_test.go` (`an_override_after_the_target_list_is_skipped`, `an_override_write_waits_for_a_running_push`, `TestTenantFanOutDeviceBudget`) |
+| Provision | `pkg/web/provision_test.go`, `TestAdminDeviceSecretsProvision_Integration`, `pkg/web/tenant_fanout_override_integration_test.go` (`an_override_after_the_target_list_is_skipped`, `an_override_write_completes_during_a_running_push`, `a_newer_default_during_a_running_push_is_sent_after_it`, `TestTenantFanOutDeviceBudget`, `TestTenantFanOutUnconfirmed`) |
 | Clear on device | `TestAdminDeviceSecretsClearDevice`, `TestAdminDeviceSecretsClearDevice_DropsWifiRow`, `pkg/web/clear_on_device_integration_test.go` (`a_tenant_default_password_is_refused`, `an_override_over_a_tenant_default_is_cleared_and_dropped`, `a_failed_row_drop_is_reported`, `a_password_saved_during_the_clear_survives`), `TestLegacyWifi/a_password_saved_after_the_mark_is_kept`, `TestLegacyWifi/a_rekey_during_the_clear_is_dropped`, `TestLegacyWifi/a_rekey_then_a_new_save_during_the_clear_keeps_the_save`, `TestLegacyWifi/a_rekey_then_a_same_value_save_during_the_clear_keeps_the_save`, `TestLegacyWifi/a_same_value_save_then_a_rekey_during_the_clear_keeps_the_save`, `TestLegacyWifi/a_same_value_resave_of_the_marked_row_is_kept`, `TestLegacyWifi/the_mark_reads_both_rows_under_the_device_lock`, `TestLegacyWifi/without_a_legacy_row_a_clear_drops_and_a_save_is_kept`, `TestLegacyWifi/a_verified_clear_of_the_primary_drops_the_bare_row_too`, `TestLegacyWifi/a_verified_clear_without_a_stored_config_drops_the_bare_row`, `TestLegacyWifi/a_verified_clear_with_no_networks_stored_drops_the_bare_row`, `TestLegacyWifi/a_verified_clear_of_another_network_keeps_the_bare_row` |
 | Legacy re-key and sweep | `pkg/service/legacy_wifi_integration_test.go` (`TestLegacyWifi`, `TestLegacyWifi/only_the_rekey_marks_its_row`, `TestLegacyWifiSweep`: with and without a snapshot, with and without a per-SSID row, flagged, idempotent), `migrations/secret_rekeyed_integration_test.go` (`TestMigration0049_RekeyedFlag`), `pkg/service/secret_tenant_integration_test.go` (`a_bare_device_row_is_not_an_override_for_a_per_SSID_default`, `a_planted_bare_tenant_default_is_never_inherited`) |
 | Reassign | `a_reassign_to_the_same_tenant_keeps_device_secrets`, `a_read_after_a_reassign_stores_under_the_new_tenant`, `migrations/open_networks_integration_test.go` |
 
-Dated 2026-11-20
+Dated 2026-11-28
 Source: `pkg/service/device_config_state.go`, `pkg/service/secret.go`,
 `pkg/service/secret_legacy_wifi.go`, `pkg/web/admin_config.go`,
 `pkg/web/admin_pair.go`, `pkg/web/admin_secrets.go`,
@@ -1128,7 +1255,10 @@ Source: `pkg/service/device_config_state.go`, `pkg/service/secret.go`,
 `bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)`. No
 SHA256-then-bcrypt, no length cap workaround, no custom KDF.
 
-Source: `pkg/service/auth.go::SetPassword`.
+Dated 2026-12-05
+
+Source: `pkg/service/auth_users.go::SetPassword`,
+`pkg/service/auth_magiclink.go::ResetPassword`.
 
 ### The password floor lives in `SetPassword`, not just the handlers
 
@@ -1163,9 +1293,13 @@ the secret) cannot forge a value that passes the signature check, so
 `ensureCookie` discards the planted cookie and mints a fresh one - the
 attacker's submitted value then no longer matches and the request 403s.
 
-How enforced: middleware `pkg/csrf` runs on every router group that
-isn't explicitly read-only (wired with `cfg.CookieSecret` in
-`pkg/web/web.go`). Reviewers check new mutating endpoints sit behind it.
+How enforced: middleware `pkg/csrf` wraps the whole web mux (wired with
+`cfg.CookieSecret` in `pkg/web/web.go`). `/api/v1` is mounted outside it:
+there a cookie-authed unsafe method must pass `authmw.APICSRFGuard` (a
+same-origin signal or a valid double-submit token), and a bearer-token call
+is exempt. The device enrollment endpoints (`/api/v1/devices/enroll...`)
+use no session. Reviewers check new mutating endpoints sit behind one of
+the two.
 
 Deploy note: an old unsigned cookie fails the signature check, so a form
 loaded before this shipped and submitted after will 403 once; `ensureCookie`
@@ -1183,7 +1317,10 @@ cross-site form cannot send without a CORS preflight. Without that, a
 `text/plain` form could sign the victim's browser into the attacker's
 account. Verified by `pkg/api/v1/auth_csrf_integration_test.go`.
 
-Source: `pkg/csrf/csrf.go`, `pkg/web/web.go`, `pkg/api/v1/api.go::requireJSON`.
+Dated 2026-12-05
+
+Source: `pkg/csrf/csrf.go`, `pkg/web/web.go`, `pkg/api/v1/api.go::requireJSON`,
+`pkg/authmw/apiauth.go::APICSRFGuard`.
 
 ---
 
@@ -1204,7 +1341,11 @@ state that cookie does not carry, before the state row is touched. A
 callback URL from the attacker's own IdP login therefore does not sign
 another browser in. Verified by `pkg/web/oidc_state_integration_test.go`.
 
-Source: `pkg/service/oauth.go`, `pkg/web/oauth.go`.
+An id_token without email falls back to userinfo. Its claims count only
+when the userinfo `sub` equals the id_token `sub` (OIDC Core 5.3.2), else
+the login fails. Verified by `TestExchange_UserinfoSubjectMustMatch`.
+
+Source: `pkg/service/oauth.go`, `pkg/web/oauth.go`, `pkg/oauth/oauth.go::Exchange`.
 
 ### Every OAuth redirect target passes through `IsSafeReturnTo`
 
@@ -1250,9 +1391,17 @@ Source: `pkg/service/oauth.go::FindUserByEmail`, `pkg/web/oauth.go::handleOIDCCa
 
 ### All SQL is parameterized
 
-No `fmt.Sprintf` into a SQL string anywhere. pgx parameter binding
-only. Reviewers grep for `fmt.Sprintf` near `Query` / `Exec` /
-`QueryRow` at PR time.
+Values reach SQL through pgx parameter binding only. Where a query is
+assembled at run time, `fmt.Sprintf` writes bind-parameter indices only
+(`$%d`), and string concatenation joins constants and those index-only
+clauses. Test helpers that create databases are outside this rule. Reviewers
+grep for `fmt.Sprintf` and concatenation near `Query` / `Exec` / `QueryRow`
+at PR time.
+
+Dated 2026-12-05
+
+Source: `pkg/service/audit.go::auditListQuery`, `pkg/service/alert.go`,
+`pkg/service/telemetry.go::RecentTelemetry`.
 
 ### HTML rendered via `html/template`, plain text via `text/template`
 
@@ -1262,7 +1411,10 @@ output is an XSS vector. Email bodies are the only `text/template`
 consumers, and even there only for plain-text MIME parts (HTML mail
 templates use `html/template`).
 
-Source: `pkg/web/templates/`, `pkg/service/mailer.go`.
+Dated 2026-12-05
+
+Source: `pkg/web/templates/`, `pkg/notify/notify.go`,
+`pkg/alerts/alerts.go`.
 
 ### A page is sent only after its template ran to the end
 
@@ -1283,11 +1435,53 @@ field submits its form with `data-autosubmit`, a button calls a page
 function with `data-act` / `data-arg`, and the nonced layout script
 handles all of them.
 
-How verified: `TestTemplatesCarryNoInlineHandlers` scans every template,
+How verified: `TestTemplatesCarryNoInlineHandlers` scans every template
+for `on*` attributes and `javascript:` URLs, `TestStaticScriptsBuildNoInlineHandlers`
+scans our own `static/js` (not the vendored bundles) for HTML strings with
+`on*` attributes, `setAttribute("on...")` and `javascript:`, and
+`TestInlineHandlerPatternsFire` proves both patterns fire.
 `TestLayoutFormListenersAutosubmitAndConfirm` runs the layout listeners
 under node.
 
 Source: `pkg/httpsec/headers.go`, `pkg/web/templates/layout.html`.
+
+### Phone layout: dark status bar, card tables scroll
+
+The installed PWA draws its content under the iOS status bar
+(`black-translucent`). The `<html>` background is `bg-slate-900`, the
+`theme-color`, so that strip stays as dark as the header and never fades
+to the light page color. The header email is `text-slate-200`.
+
+Below 48rem a table inside a `rounded-xl overflow-x-auto` card keeps
+each cell on one line and the card scrolls sideways, so an email or a
+device id never breaks mid-word. A cell with its own `whitespace-*`
+class keeps its own wrapping.
+
+How verified: `TestLayoutHeaderNotFaded` and
+`TestPhoneTablesScrollInsteadOfBreaking`.
+
+Source: `pkg/web/templates/layout.html`, `assets/css/app.css`.
+
+### Theme: Light, Dark or System, no flash
+
+The settings page offers Light, Dark and System. The choice lives in the
+browser (`localStorage` key `thesada-theme`, absent means System), since
+the app has no server-side user preference store and the login and
+offline pages render without a session. System follows
+`prefers-color-scheme` live. `static/js/theme.js` loads in `<head>`
+before the stylesheet and sets `data-theme` on `<html>`, so the first
+paint has the stored theme. Dark mode flips the palette tokens on
+`body`, so the templates keep their utility classes. The header bar
+(`theme-fixed`) stays dark in both themes, and its nav
+(`theme-follow`) flips. The device chart reads `data-theme` and redraws
+on a theme change.
+
+How verified: `TestThemeScript`, `TestLayoutLoadsThemeBeforeStylesheet`,
+`TestOfflinePageAndShellCarryTheme`, `TestSettingsOffersThreeThemes`,
+`TestDarkPaletteFlipsTokens` and `TestChartScriptLatestWinsAndRefetches`.
+
+Source: `pkg/web/static/js/theme.js`, `assets/css/app.css`,
+`pkg/web/templates/layout.html`, `pkg/web/templates/settings.html`.
 
 ### Migrations are forward-only and idempotent
 
@@ -1311,9 +1505,10 @@ Source: `migrations/migrate.go::Apply`.
 
 ### Session + CSRF cookies: SameSite=Lax + Secure-when-HTTPS
 
-Session cookie set via `authmw.SetSessionCookie` (login in
-`pkg/web/web.go::startSession` and rotation in `pkg/authmw`); CSRF cookie in
-`pkg/csrf`. All decide the Secure flag through the one shared
+Session cookie set via `authmw.SetSessionCookie`: web login in
+`pkg/web/web_auth.go::startSession`, API login in
+`pkg/api/v1/auth.go::finishAPILogin`, and rotation in `pkg/authmw`. CSRF
+cookie in `pkg/csrf`. All decide the Secure flag through the one shared
 `httpsec.RequestIsSecure(r, trustedProxies)` - true when `r.TLS != nil`, OR
 the immediate peer is in `THESADA_TRUSTED_PROXIES` and set
 `X-Forwarded-Proto: https`. The trusted-peer gate is the same one `ClientIP`
@@ -1321,6 +1516,8 @@ uses: an arbitrary peer cannot spoof the header to get Secure-flagged
 cookies (or HSTS) over plain HTTP. Correct behind HAProxy (TLS to the
 browser, plain HTTP to the app, proxy listed in trusted proxies); dev
 (plain HTTP, direct) still works without config drift.
+
+Dated 2026-12-05
 
 ### Session and CSRF cookies are both HttpOnly
 
@@ -1383,7 +1580,9 @@ P-256 keeps the cert + key small (cellular modem internal FS has a
 KEY" envelope) is required by SIM7080G firmware 1951B17; the
 provisioner uses PKCS#8.
 
-Source: `pkg/pki/ca.go`, `pkg/pki/sign.go`.
+Dated 2026-12-05
+
+Source: `pkg/pki/ca.go::SignDeviceCert`.
 
 ### A device cert warns 30 days before it expires
 
@@ -1410,13 +1609,24 @@ Source: `pkg/pki/ca.go::generate`.
 
 ### Device-CN topic-tenant cross-check on auto-create **(WIP)**
 
-Today device auto-creation from MQTT trusts the topic-claimed tenant.
-The FK constraint on `tenant_id` rejects non-existent tenants, but a
-misconfigured ACL plus an existing tenant can land a `devices` row
-in the wrong tenant. Target state: for paired devices, parse the
-cert CN and reject the upsert if the topic tenant disagrees.
+Paired devices are checked: `onMessage` looks up the tenants holding a
+live (active, not revoked) certificate for the topic's `device_id` and drops
+the message when the topic tenant is not one of them, or when the lookup
+fails. It is a database lookup, no certificate CN is parsed.
 
-Source: `pkg/mqtt/mqtt.go::parseTopic`,
+A `device_id` with no live certificate (never paired, last one revoked, or
+an issue not completed) is still trusted on the topic-claimed tenant. The FK
+constraint on `tenant_id` rejects non-existent tenants, but a misconfigured
+ACL plus an existing tenant can land such a `devices` row in the wrong
+tenant.
+
+How verified: `pkg/mqtt/pairing_gate_integration_test.go`.
+
+Dated 2026-12-05
+
+Source: `pkg/mqtt/mqtt.go::onMessage`,
+`pkg/service/certificate.go::ActivePairingTenants`,
+`pkg/mqtt/mqtt_ingest.go::parseTopic`,
 `pkg/service/device.go::upsertCore`.
 
 ---
@@ -1593,6 +1803,10 @@ Firmware unwraps `args` before its binary handlers too, so `cert.set`
 and `secret.set` go through `CLIRequestFields`, which envelopes the
 `<key>\n<value>` payload and correlates on req_id. A payload JSON cannot
 carry byte for byte (invalid UTF-8, NUL) falls back to the raw path.
+A payload whose envelope would pass the 4096-byte device input buffer
+(JSON escapes every newline of a PEM) goes raw too. The envelope needs
+firmware 1.4.5, the supported floor: older firmware runs the envelope JSON
+as the literal argument.
 `fs.write` and `fs.append` chunks stay on `CLIRequestRaw` without a
 wrap: JSON escaping would grow a 3900-byte chunk past the device input
 buffer, and a chunk cut inside a UTF-8 rune would be rewritten. The
@@ -1601,6 +1815,20 @@ mutex still serializes.
 A request whose deadline ran out while it waited for the mutex returns
 the deadline error without publishing, so a caller that already gave up
 never has its command land later (`cli_lock_wait_integration_test.go`).
+
+A command whose reply may never come (pair restart, bulk `ota.check
+--force`, the pre-emptive port flip, `cert.clear` and restart, owner
+revoke `cert.clear`) goes through `CLISendFor`: it takes the same mutex
+for the publish and does not wait. From firmware 1.4.5
+(`service.MinFirmwareVersion`) it sends the req_id envelope, so its late
+reply carries its own req_id and a same-command request after it does not
+take it (`TestCLISend_*`). Below the floor, or with an unknown version, it
+sends the raw payload (`{}` when empty), because that firmware runs an
+envelope as a literal argument. That reply correlates on the command name
+only (`TestCLISendRaw_*`). Every web call passes
+`service.FirmwareMeetsFloor` for the device (`TestCLISendForPassesFirmwareFloor`). `pkg/web` calls `PublishRaw` only from the
+super-admin MQTT shell, which publishes verbatim to any topic under the
+tenant tree and takes no lock (`TestDeviceSendsHoldTheCLILock`).
 
 Where there is no req_id to correlate on - the raw path, and firmware
 predating v1.4.5, below the supported floor - `cliMatchesRequest` falls back to the command name,
@@ -1679,12 +1907,20 @@ not:
 | Device write claim | `Server.deviceWrites` | a write and a config-changing command on the other instance can overlap |
 | Device delete and reassign lock | `Server.deviceOwners` | a delete and a reassign can interleave |
 | CLI requests, rule pushes, jobs | `requestStore` | a poll that lands on the other instance finds no request |
-| Login, claim and confirm mail limits | `pkg/ratelimit` | each instance counts on its own |
+| Rate limiters (login, enrollment, claim, mail, waitlist, MQTT shell publish) | `pkg/ratelimit` | each instance counts on its own |
 | Alert dispatch claim | `pkg/alerts` `inflight` | both send the same alert |
+| Trend rule metrics per tenant | `AlertService.trendMetrics` | a rule added on one instance is checked on the other only after its entry ages out, at most a minute |
+| MQTT client id | `THESADA_MQTT_CLIENT_ID`, default `thesada-app` | two with the same id keep disconnecting each other at the broker |
+| Tenant slug cache | `TenantService.slugs` | a tenant created on one is unknown to the other, which drops its messages until restart |
+| Settings cache | `SettingsService.cache` | a write reaches only the writing instance's cache |
+| Per-device CLI lock | `mqtt.Client.cliLocks` | CLI calls to one device can overlap |
+| Live update hub | `ws.Hub` | a browser gets only the events its own instance ingested |
 
 A rolling deploy with two replicas is the same case. Running more than one
-needs these moved to the database first (`FOR UPDATE SKIP LOCKED` for the
-alert claim). `docs/runbook.md` says so for operators.
+needs this state shared or moved to the database first (`FOR UPDATE SKIP
+LOCKED` for the alert claim). `docs/runbook.md` says so for operators.
+
+Dated 2026-12-05
 
 ## Alert delivery
 
@@ -1767,7 +2003,7 @@ one plain "not valid" page. The confirm routes are public and key on the hash
 alone through the BYPASSRLS pool. Confirm mails (add, change, resend) are
 capped at 3 per user per hour. Over the cap the channel is saved, no mail
 goes out, and a live link stays valid. Dispatch, `AlertCoverage` and
-`CountSubscribersAny` skip unconfirmed email channels. `follows_account`,
+`UsageAny` skip unconfirmed email channels. `follows_account`,
 telegram and webhook rows are never gated. 0047 marked every email channel
 that existed before it confirmed.
 
@@ -1835,7 +2071,7 @@ How verified: `pkg/service/alert_rules_test.go`.
 Source: `pkg/service/absence_sweep.go`, `pkg/service/alert_rules.go`,
 `pkg/service/device.go`, migration `0036_absence_cleared.sql`.
 
-### A trend rule costs one query per reading and raises one alert per episode
+### A trend rule costs at most one query per reading and raises one alert per episode
 
 A trend rule (`alert_rules`, kind `trend`, tenant RLS) fires when a numeric
 reading moved at least `delta` from the baseline, the newest sample of that
@@ -1844,9 +2080,20 @@ span means no decision, so a long silence never reads as a jump. Every numeric
 reading runs `EvaluateTrends` once: one statement returns the matching rules
 with their baseline and open alert, both index lookups
 (`device_telemetry_device_metric_time_idx`, `device_alerts_open_trend_idx`).
+A reading of a metric no enabled rule of its tenant watches sends no
+statement. `AlertService` keeps each tenant's watched metrics in memory,
+loaded with one query, dropped by every rule add, toggle and delete once it
+committed, and trusted for at most a minute, so a rule written outside the
+service is checked within that minute. Ingest runs the check under a 5 s
+deadline (`trendEvalTimeout`): a stalled database fails it with `trend
+evaluate failed` instead of holding the handler, and the reading is stored
+either way.
 It writes only when the state changes: no open alert raises one, an open one
 older than the window raises again, a reading that no longer fires clears it.
-The alert code is `trend.<metric>`, the payload names the rule and carries the
+Two readings at once still leave one open alert per rule and device: the raise
+takes a transaction advisory lock on the device and rule and checks for an
+open alert under it, so the later reading sees the earlier one's row and
+raises nothing. The alert code is `trend.<metric>`, the payload names the rule and carries the
 evaluation time, so a new episode is not taken for a redelivery. A rule's
 metric is the name ingest stores, so it may hold slash-separated segments
 (`current/house_pump`, the whole sensor sub-path) and any character a topic
@@ -1855,7 +2102,12 @@ topic name holds them), control characters, invalid UTF-8, over 64 bytes. It is 
 query parameter and escaped as page text, never put into generated Lua. A rule's
 device must belong to the tenant, checked in the service because the foreign
 key alone would accept another tenant's device. Switching a rule off or
-deleting it clears its open alerts.
+deleting it clears its open alerts. A device reassign deletes the rules that
+name the device and clears its open trend alerts in its admin transaction:
+only the old tenant's rules watched it, and they would sit inert, counted
+against its cap, with no device it can see to remove them by. The old
+tenant's tenant-wide rules stay. A reassign to the device's own tenant
+writes nothing.
 
 A tenant holds at most `THESADA_QUOTA_TREND_RULES` trend rules (default 50),
 counted enabled or not, under the tenant quota lock in the insert transaction.
@@ -1871,15 +2123,28 @@ turns the cap off, like the other abuse caps.
 How verified: `pkg/service/trend_rules_test.go`,
 `pkg/service/trend_rules_integration_test.go` (fire once, suppression inside
 the window, clear, re-fire after it, slow fall, other tenant, one statement
-per reading, each with a negative control), `pkg/db/rls_integration_test.go`,
+per reading, each with a negative control, `TestTrendRules_UnwatchedReadingSendsNothing`
+for every rule write, `TestTrendRules_RuleWrittenElsewhereIsSeenAfterTheTTL`),
+`pkg/service/trend_cache_test.go` (TTL, drop, a load overlapping a write is not stored),
+`pkg/mqtt/sensor_trend_integration_test.go` (a locked `alert_rules` holds the
+handler only until the deadline), `pkg/db/rls_integration_test.go`,
 `pkg/service/trend_rules_cap_integration_test.go` (up to the cap, one past it,
 a disabled rule counts, other tenant, over-cap rows list, evaluate and switch,
 zero is off), `pkg/web/trend_rules_integration_test.go`
-(`TestTrendRuleAdd_RefusesPastTheTenantCap`).
+(`TestTrendRuleAdd_RefusesPastTheTenantCap`),
+`pkg/service/trend_rules_race_integration_test.go` (a reading that raises
+between another's read and raise, for a first episode and a re-fire, and a
+second raise that starts after the first one's check, each with a control),
+`pkg/service/trend_rules_reassign_integration_test.go`
+(`TestTrendRules_ReassignDropsDeviceRules`: the device's rules go, its open
+alerts clear and their history stays, the other rules stay, a same-tenant
+reassign keeps everything).
 
-Source: `pkg/service/trend_rules.go`, `pkg/service/quota.go`, `pkg/mqtt/mqtt_ingest.go`
-(`evaluateTrends`), migrations `0045_trend_rules.sql`,
-`0046_trend_open_index.sql`.
+Dated 2026-11-27
+
+Source: `pkg/service/trend_rules.go`, `pkg/service/trend_cache.go`, `pkg/service/alert.go`, `pkg/service/quota.go`,
+`pkg/mqtt/mqtt_ingest.go` (`evaluateTrends`), `pkg/service/device.go` (`Reassign`), migrations
+`0045_trend_rules.sql`, `0046_trend_open_index.sql`.
 
 ### A tenant with a paired device has a subscriber, or is told it has none
 
@@ -1895,15 +2160,22 @@ lands. A tenant without users pairs and logs `alert.subscription.default_skipped
 
 While the tenant has a paired device and no user with a subscription on an
 enabled channel, `/devices` and `/alerts` show "Nobody gets alerts for this
-tenant" with a link to the alert settings. The admin tenants list shows that
-subscriber count per tenant.
+tenant" with a link to the alert settings. A live refresh of either list
+swaps only the list, so it skips that check. The admin tenants list shows that
+subscriber count per tenant, from one grouped query over every tenant
+(`UsageAny`), so the admin pages cost the same for one tenant or many.
 
 How verified: `pkg/service/alert_default_integration_test.go` (each pairing
 path, re-pair, an existing subscription left alone, a tenant without users,
 six parallel pairings adding one row), `pkg/web/alert_coverage_integration_test.go`
-(banner on both pages, gone after pairing, admin subscriber count).
+(banner on both pages, gone after pairing, admin subscriber count),
+`pkg/web/page_cost_integration_test.go` (no check on a live refresh, admin
+page statements flat from 1 to 5 tenants), `pkg/service/tenant_integration_test.go`
+(`UsageAny` counts).
 
-Source: `pkg/service/alert_default.go`, `pkg/service/certificate.go`,
+Dated 2026-11-27
+
+Source: `pkg/service/alert_default.go`, `pkg/service/certificate.go`, `pkg/service/tenant.go::UsageAny`,
 `pkg/web/web_device.go::alertsUnheard`, `pkg/web/templates/layout.html`.
 
 ### A failed alert insert retries bounded, then dead-letters to the log
@@ -1912,10 +2184,15 @@ Source: `pkg/service/alert_default.go`, `pkg/service/certificate.go`,
 (3 attempts, 5s/15s/45s, capped at 64 concurrent retry goroutines) and
 on exhaustion emits `alert.ingest.dead_letter` at error level with the
 full payload, so the alert is reconstructable from logs. Until the
-insert lands the alert exists only in process memory - MQTT QoS 1
-redelivery on reconnect is the transport-level backstop.
+insert lands the alert exists only in process memory. The broker does not
+redeliver it: the client connects with a clean session and auto-ack, and the
+message handler returns before the retries end. The dead-letter log line is
+the only backstop, and a process that stops during a retry writes none.
 
-Source: `pkg/mqtt/mqtt_ingest.go::retryAlertInsert`.
+Dated 2026-12-05
+
+Source: `pkg/mqtt/mqtt_ingest.go::retryAlertInsert`,
+`pkg/mqtt/mqtt.go::buildMQTTOptions`.
 
 ---
 
@@ -1979,13 +2256,16 @@ Source: `pkg/service/auth.go::allowLogin`,
 
 ### Every cross-tenant admin read writes an audit log entry **(WIP)**
 
-Target state once `db.WithAdminAudit` wires the audit table.
-Currently the helper exists and writes a log line; the audit table
-schema is scaffolded but not consumed by any handler yet. Cross-
-tenant admin operations today rely on the `*Any` naming + the
-`RequireSuperAdmin` middleware as the only enforcement layer.
+Target state: a cross-tenant read leaves an `admin_audit` row. Today the
+table is written by privileged mutations and device commands and read by
+`/admin/audit`. `db.WithAdminAudit` writes a log line only, no row. Cross-
+tenant reads rely on the gate at the call site (see the cross-tenant getters
+entry).
 
-Source: `pkg/db/tenant.go::WithAdminAudit`.
+Dated 2026-12-05
+
+Source: `pkg/db/tenant.go::WithAdminAudit`, `pkg/service/audit.go`
+(`Record`, `List`), `pkg/web/audit.go`.
 
 ### Security state transitions emit `<subsystem>.state_change`
 
@@ -1993,8 +2273,9 @@ Auditable state edges log a structured transition (`from`/`to` + ids) so the
 trail is greppable. Wired so far:
 
 - `auth.session.state_change` - login (anonymous -> authenticated, with method)
-  and logout (authenticated -> anonymous). Source: `pkg/web/web.go::startSession`,
-  `handleLogout`.
+  and logout (authenticated -> anonymous). The API login and logout log
+  the same edges with `surface` `api`. Source: `pkg/web/web.go::startSession`,
+  `handleLogout`, `pkg/api/v1/auth.go::handleAuthLogin`, `handleAuthLogout`.
 - `oauth.identity.state_change` - an external identity bound to a local user
   (unlinked -> linked), `trigger` is `settings_link` or `email_match`. Sign-in
   itself rides `auth.session.state_change` (method `oidc`).
@@ -2002,7 +2283,10 @@ trail is greppable. Wired so far:
 - `device.pair.state_change` - a device's pairing cert issued (unpaired ->
   paired) or revoked (paired -> revoked) via pair issue, admin revoke, or single
   / bulk device delete; `reason` names the trigger. Revoke/delete only log when
-  the device was actually paired. Source: `pkg/web/admin_pair.go::logPairStateChange`.
+  the device was actually paired. The API pair issue logs the issue edge with
+  `surface` `api`. Source: `pkg/web/admin_pair.go::logPairStateChange`,
+  `pkg/api/v1/api.go::handleDevicePair`. The API edges are checked by
+  `TestAPIStateChangeLogs`.
 - `alert.delivery.state_change` - an alert notification delivered (pending ->
   delivered) once at least one channel (email/telegram) succeeds and the
   device_alerts row is marked. Source: `pkg/alerts/alerts.go::Dispatch`.
@@ -2080,7 +2364,7 @@ Related: [`../CODE-GUIDELINES.md`](../CODE-GUIDELINES.md),
 Frozen. The file-wide date line as it stood when entries took their own
 `Dated` line. Not edited again.
 
-Dated 2026-11-20 (a tenant holds at most `THESADA_QUOTA_TREND_RULES` trend rules, default 50: an add past it is a 400 naming the cap, rules already stored above it keep working. 0043 gives an account with an empty email no email channel instead of aborting the migrate). Previously 2026-11-19 (an admin rules save over a tenant-editor slot needs `takeover`, a bulk OTA from the devices page takes the device write claim and marks the config changed for 15 minutes, channel labels and targets are capped and a duplicate target edit is a 400, a kind-only telegram subscription binds an enabled channel, a trend rule metric takes any name ingest stores, and the in-memory state that assumes one app instance is listed in the runbook. Same day, earlier: the `config.json` write guard passes an empty scalar secret the device holds in NVS and names each field it refuses, open WiFi networks pass with the KEK unset, an `ota.*` command other than `ota.status` counts as a config change, the secret key pattern also covers `pass`, `pwd`, `psk`, `pin` and `seed` and counts `null` as empty, and a bare legacy WiFi password is dropped, not re-keyed, when the stored `config.json` names another primary SSID. Same day, earlier: a verified WiFi clear tells the legacy re-key from a save by the row's `rekeyed` flag, which only the re-key sets and every other write clears, so a save of the same password during the clear is kept, and the clear's mark reads both rows under the device row lock). Previously 2026-11-18 (a verified WiFi clear drops a legacy password re-keyed while the device cleared, and a re-keyed legacy password stays a device override beside a tenant default. Same day, earlier: a verified WiFi clear keeps a password saved while the device cleared, and each tenant default fan-out target has its own budget for the row lock wait and the push. Same day, earlier: firmware 1.4.5 is the supported floor: a staged write and a tenant rule push to older or unknown firmware are refused before anything is sent, and a drift pull skips the device with one log line. A verified WiFi clear drops the bare legacy row too unless a stored config names another primary SSID, a tenant default fan-out skips a device that gained an override under the device row lock, a dropped stale read logs no save, and a not-done chunk without a length fails the read. Same day, earlier: one state model for device WiFi credentials: an open marker is a fact about `config.json`, the write guard also asks a correlated `secret.info` that NVS holds nothing for the SSID, every device reply that feeds a stored fact needs the echoed `req_id`, a bare legacy `wifi.password` row is re-keyed once to the primary SSID and inert afterwards, and Clear on device refuses a tenant default and reports a failed row drop). Previously 2026-11-17 (a chunked `fs.cat` read fails on a reply without the offset it asked for or for another one. Same day, earlier: the mark before a config write or command stamps the end of its claim, so a read during it stays stale when the closing mark fails, a CLI `fs.*` with a glob counts as a config change, `SetSecret` locks the device row before its insert, and a `secret.info` key two fields share is not verified. Same day, earlier: a reassign to the device's own tenant writes nothing, a channel edit locks the row before it reads the old address, and the config write worker renews its claim after the guard). Previously 2026-11-16 (a device read of config.json only fills gaps in the secret store and never overwrites a stored secret, an open WiFi network is a marker in `device_open_networks`, staleness is `devices.config_changed_at` in the database, a stale read writes nothing, provisioning never sends an empty value, and Clear on device sends `secret.clear`). Previously 2026-11-11 (pairing a device into a tenant with no alert subscription subscribes the claiming user, else the oldest tenant admin, else the oldest user, to all devices at warn on their account email, once per tenant. The devices and alerts pages say so while a tenant with a paired device has no subscriber on an enabled channel. `cert.set` and `secret.set` travel in the req_id envelope and correlate on it, only `fs.write` and `fs.append` chunks stay raw. A dynsec reply is matched on its correlationData before it takes the waiter's slot. The retained-topics manifest is cached from a live delivery too. Every drift-pull CLI round trip runs under `THESADA_CLI_REQUEST_TIMEOUT`. A page renders into a buffer and is sent only when the whole template ran, so a template error answers a clean 500, and an error status page keeps its HTML Content-Type. Every admin redirect carries a registered flash code, the user edit page renders them, and the settings page names every `err` code it is sent. A write to the snapshot key `config.json` goes to the device as `/config.json`. `secret.info` fields keep SSIDs with spaces). Previously 2026-11-10 (templates carry no inline event handlers, the nonce CSP blocks them: forms confirm through `data-confirm` and a toggle submits through `data-autosubmit`, both handled by the nonced layout script). Previously 2026-11-10 (an operator handover in the tenant rules editor needs at least one rule: a save that parses to zero rules over a non-empty operator script answers 409 and the operator's script stays, and the editor seeds the rules block for an operator on a managed slot). Previously 2026-11-10 (a trend rule accepts a slash-separated metric such as `current/house_pump`, the name MQTT ingest stores for a sensor sub-path). Previously 2026-11-09 (a tenant rules editor at `/devices/{id}/rules` takes Blockly JSON only: the server parses it against a closed block set (`pkg/rulesgen`), generates the Lua, quotes every user string as a Lua literal, and pushes only Lua it generated again from the saved workspace. A tenant admin or the device owner may save and push, other tenant users only view. A slot an operator saved from the admin editor is neither shown nor overwritten by a tenant, and an operator saving in the tenant editor hands it over). Previously 2026-11-09 (a numeric reading checks the tenant's trend rules in one statement on ingest, a rule raises one `trend.<metric>` alert per episode, raises again after its window and clears when the move ends). Previously 2026-11-08 (the account's own email channel follows `users.email`: its target is read at send time, so an email change moves alerts with it, and only label and enabled are editable on it. User-added email channels stay plain targets). Previously 2026-11-08 (an alert goes to the user's enabled notification channel rows, once per channel. 0043 turned the account email, `users.telegram_chat_id` and each webhook destination into channel rows and linked every subscription. A telegram rule without a chat id stays unlinked, as it never sent. The old columns stay one release, read-only apart from the webhook mirror kept for a rollback). Previously 2026-11-08 (a password or magic-link login whose account holds a passkey challenges before any session, the web page offers the key, the code or both, and the JSON logins answer `passkey_required` for a passkey-only account instead of skipping the factor. A passkey assertion whose sign count did not grow is refused, and the guarded counter `UPDATE` is the single winner of two parallel assertions. Each ceremony is server side with a 5-minute TTL and is used once. Adding or removing a key re-checks the password). Previously 2026-11-08 (tenant delete reads the tenant uuid again after listing its devices and refuses a tenant created again under the slug, so a replacement's devices never enter the cascade. A link mail's account lookup and token insert share a 10 s deadline, so a stalled database frees its slot. The per-device delete lock lives only while held or awaited, and a job canceled while waiting for it starts nothing. A rename readback chunk must answer the offset asked for. 0041 fills only certs issued at or after the claim it takes the key from. A bulk OTA publish that timed out is reported unknown, not failed). Previously 2026-11-08 (a device delete holds a per-device lock from its fresh ownership read through the DB delete, and a reassign of that device is refused meanwhile. A broker identity lookup from a stale snapshot of an unpinned device is `ErrBrokerSnapshotStale`, so teardown deletes neither tenant's client and alerts. A timed-out `fs.mv` counts as landed only when the destination's bytes equal the content, and a write worker renews its claim before its first step or aborts. The boot orphan sweep has one 30 s budget across its retries. Link mails run at most 16 at once and drain on shutdown. Form bodies are capped by the same media type parser `ParseForm` uses. 0041 takes a key only from an enrollment claimed into the device's own tenant). Previously 2026-11-05 (a device's broker identity is recorded under the tenant it was issued in, every teardown uses that tenant, and a second device row can hold neither that identity nor its live CN). Previously 2026-11-05 (admin enrollment reset keeps a claim another tenant backs and clears orphan claims, boot sweeps those orphans under timeouts, and shutdown lets the device in progress finish before MQTT and the pools close). Previously 2026-11-05 (a device file write runs one per device, stages in `<path>.new`, and renames into place only after every chunk ack and the committed size check pass, so a failed or overlapping save never truncates `/config.json`). Previously 2026-11-05 (a retained sensor delivery is dropped before it can bump last_seen_at, clear absence or store telemetry, and every goroutine that device or request input reaches runs under `pkg/safego`, which logs a panic as `goroutine.panic` with its stack, and an alert dispatch that panics counts as one delivery attempt). Previously 2026-11-03 (bulk delete and tenant delete run their device cascade as a job on `/admin/jobs/{id}` that the page polls, so a long fleet cannot hit the edge proxy timeout). Previously 2026-11-03 (a broker teardown that fails on single, bulk or tenant delete is flagged on that device's `device.delete` audit row and on the page, because the device alert cascades away with the row, and the tenant delete form carries the serial recovery override). Previously 2026-11-03 (tenant delete walks every device through the device delete cascade first and the service refuses a tenant that still has devices, so a deleted tenant's serials answer revoked and its broker clients are torn down or named in the audit row). Previously 2026-10-06 (a tenant at its abuse cap cannot add a user, a new device, or another alert that day; updating a device that already exists still lands, and zero turns that one cap off). Previously 2026-09-29 (admin list, pair, and secret pages render flash from a registered code, so a crafted query cannot put words on the page). Previously 2026-09-29 (a device asks POST /devices/enroll/status with a signed serial and is told active, revoked, or unknown; only revoked for that serial wipes the cert, and a deleted device's serial is kept so the answer survives the row). Previously 2026-09-28 (the owner of a claimed device can revoke it; that path clears enrollment under a row lock that refuses another tenant's claim, before the cert revoke and cert.clear, and never hands the device to the fallback credential). Previously 2026-09-26 (ten wrong claim-form codes lock that device id until the earliest verified row announces the token already stored for it; an unverified or later key does not clear the lock). Previously 2026-09-25 (a device is told THESADA_MQTT_DEVICE_HOST, never the app's broker URL; a new claim token is stored as an HMAC when THESADA_CLAIM_HASH_KEY is set and a legacy SHA-256 still matches). Previously 2026-09-23 (magic-link limiter checks the client IP before the address cap, that cap sits above one client's budget, an address rejection does not spend the client's cap, and the two caps are reserved together). Previously 2026-09-05 (retained MQTT deliveries never act as live; legacy cli/response tap removed; revoke and delete gate on the recovery path. Prior: device CLI pulls gated on pairing state; hands-off
+Dated 2026-11-27 (a tenant default fan-out holds no device row lock across a push: the override check commits first, and an override or a newer default written during the push is sent after it). Previously 2026-11-20 (a tenant holds at most `THESADA_QUOTA_TREND_RULES` trend rules, default 50: an add past it is a 400 naming the cap, rules already stored above it keep working. 0043 gives an account with an empty email no email channel instead of aborting the migrate). Previously 2026-11-19 (an admin rules save over a tenant-editor slot needs `takeover`, a bulk OTA from the devices page takes the device write claim and marks the config changed for 15 minutes, channel labels and targets are capped and a duplicate target edit is a 400, a kind-only telegram subscription binds an enabled channel, a trend rule metric takes any name ingest stores, and the in-memory state that assumes one app instance is listed in the runbook. Same day, earlier: the `config.json` write guard passes an empty scalar secret the device holds in NVS and names each field it refuses, open WiFi networks pass with the KEK unset, an `ota.*` command other than `ota.status` counts as a config change, the secret key pattern also covers `pass`, `pwd`, `psk`, `pin` and `seed` and counts `null` as empty, and a bare legacy WiFi password is dropped, not re-keyed, when the stored `config.json` names another primary SSID. Same day, earlier: a verified WiFi clear tells the legacy re-key from a save by the row's `rekeyed` flag, which only the re-key sets and every other write clears, so a save of the same password during the clear is kept, and the clear's mark reads both rows under the device row lock). Previously 2026-11-18 (a verified WiFi clear drops a legacy password re-keyed while the device cleared, and a re-keyed legacy password stays a device override beside a tenant default. Same day, earlier: a verified WiFi clear keeps a password saved while the device cleared, and each tenant default fan-out target has its own budget for the row lock wait and the push. Same day, earlier: firmware 1.4.5 is the supported floor: a staged write and a tenant rule push to older or unknown firmware are refused before anything is sent, and a drift pull skips the device with one log line. A verified WiFi clear drops the bare legacy row too unless a stored config names another primary SSID, a tenant default fan-out skips a device that gained an override under the device row lock, a dropped stale read logs no save, and a not-done chunk without a length fails the read. Same day, earlier: one state model for device WiFi credentials: an open marker is a fact about `config.json`, the write guard also asks a correlated `secret.info` that NVS holds nothing for the SSID, every device reply that feeds a stored fact needs the echoed `req_id`, a bare legacy `wifi.password` row is re-keyed once to the primary SSID and inert afterwards, and Clear on device refuses a tenant default and reports a failed row drop). Previously 2026-11-17 (a chunked `fs.cat` read fails on a reply without the offset it asked for or for another one. Same day, earlier: the mark before a config write or command stamps the end of its claim, so a read during it stays stale when the closing mark fails, a CLI `fs.*` with a glob counts as a config change, `SetSecret` locks the device row before its insert, and a `secret.info` key two fields share is not verified. Same day, earlier: a reassign to the device's own tenant writes nothing, a channel edit locks the row before it reads the old address, and the config write worker renews its claim after the guard). Previously 2026-11-16 (a device read of config.json only fills gaps in the secret store and never overwrites a stored secret, an open WiFi network is a marker in `device_open_networks`, staleness is `devices.config_changed_at` in the database, a stale read writes nothing, provisioning never sends an empty value, and Clear on device sends `secret.clear`). Previously 2026-11-11 (pairing a device into a tenant with no alert subscription subscribes the claiming user, else the oldest tenant admin, else the oldest user, to all devices at warn on their account email, once per tenant. The devices and alerts pages say so while a tenant with a paired device has no subscriber on an enabled channel. `cert.set` and `secret.set` travel in the req_id envelope and correlate on it, only `fs.write` and `fs.append` chunks stay raw. A dynsec reply is matched on its correlationData before it takes the waiter's slot. The retained-topics manifest is cached from a live delivery too. Every drift-pull CLI round trip runs under `THESADA_CLI_REQUEST_TIMEOUT`. A page renders into a buffer and is sent only when the whole template ran, so a template error answers a clean 500, and an error status page keeps its HTML Content-Type. Every admin redirect carries a registered flash code, the user edit page renders them, and the settings page names every `err` code it is sent. A write to the snapshot key `config.json` goes to the device as `/config.json`. `secret.info` fields keep SSIDs with spaces). Previously 2026-11-10 (templates carry no inline event handlers, the nonce CSP blocks them: forms confirm through `data-confirm` and a toggle submits through `data-autosubmit`, both handled by the nonced layout script). Previously 2026-11-10 (an operator handover in the tenant rules editor needs at least one rule: a save that parses to zero rules over a non-empty operator script answers 409 and the operator's script stays, and the editor seeds the rules block for an operator on a managed slot). Previously 2026-11-10 (a trend rule accepts a slash-separated metric such as `current/house_pump`, the name MQTT ingest stores for a sensor sub-path). Previously 2026-11-09 (a tenant rules editor at `/devices/{id}/rules` takes Blockly JSON only: the server parses it against a closed block set (`pkg/rulesgen`), generates the Lua, quotes every user string as a Lua literal, and pushes only Lua it generated again from the saved workspace. A tenant admin or the device owner may save and push, other tenant users only view. A slot an operator saved from the admin editor is neither shown nor overwritten by a tenant, and an operator saving in the tenant editor hands it over). Previously 2026-11-09 (a numeric reading checks the tenant's trend rules in one statement on ingest, a rule raises one `trend.<metric>` alert per episode, raises again after its window and clears when the move ends). Previously 2026-11-08 (the account's own email channel follows `users.email`: its target is read at send time, so an email change moves alerts with it, and only label and enabled are editable on it. User-added email channels stay plain targets). Previously 2026-11-08 (an alert goes to the user's enabled notification channel rows, once per channel. 0043 turned the account email, `users.telegram_chat_id` and each webhook destination into channel rows and linked every subscription. A telegram rule without a chat id stays unlinked, as it never sent. The old columns stay one release, read-only apart from the webhook mirror kept for a rollback). Previously 2026-11-08 (a password or magic-link login whose account holds a passkey challenges before any session, the web page offers the key, the code or both, and the JSON logins answer `passkey_required` for a passkey-only account instead of skipping the factor. A passkey assertion whose sign count did not grow is refused, and the guarded counter `UPDATE` is the single winner of two parallel assertions. Each ceremony is server side with a 5-minute TTL and is used once. Adding or removing a key re-checks the password). Previously 2026-11-08 (tenant delete reads the tenant uuid again after listing its devices and refuses a tenant created again under the slug, so a replacement's devices never enter the cascade. A link mail's account lookup and token insert share a 10 s deadline, so a stalled database frees its slot. The per-device delete lock lives only while held or awaited, and a job canceled while waiting for it starts nothing. A rename readback chunk must answer the offset asked for. 0041 fills only certs issued at or after the claim it takes the key from. A bulk OTA publish that timed out is reported unknown, not failed). Previously 2026-11-08 (a device delete holds a per-device lock from its fresh ownership read through the DB delete, and a reassign of that device is refused meanwhile. A broker identity lookup from a stale snapshot of an unpinned device is `ErrBrokerSnapshotStale`, so teardown deletes neither tenant's client and alerts. A timed-out `fs.mv` counts as landed only when the destination's bytes equal the content, and a write worker renews its claim before its first step or aborts. The boot orphan sweep has one 30 s budget across its retries. Link mails run at most 16 at once and drain on shutdown. Form bodies are capped by the same media type parser `ParseForm` uses. 0041 takes a key only from an enrollment claimed into the device's own tenant). Previously 2026-11-05 (a device's broker identity is recorded under the tenant it was issued in, every teardown uses that tenant, and a second device row can hold neither that identity nor its live CN). Previously 2026-11-05 (admin enrollment reset keeps a claim another tenant backs and clears orphan claims, boot sweeps those orphans under timeouts, and shutdown lets the device in progress finish before MQTT and the pools close). Previously 2026-11-05 (a device file write runs one per device, stages in `<path>.new`, and renames into place only after every chunk ack and the committed size check pass, so a failed or overlapping save never truncates `/config.json`). Previously 2026-11-05 (a retained sensor delivery is dropped before it can bump last_seen_at, clear absence or store telemetry, and every goroutine that device or request input reaches runs under `pkg/safego`, which logs a panic as `goroutine.panic` with its stack, and an alert dispatch that panics counts as one delivery attempt). Previously 2026-11-03 (bulk delete and tenant delete run their device cascade as a job on `/admin/jobs/{id}` that the page polls, so a long fleet cannot hit the edge proxy timeout). Previously 2026-11-03 (a broker teardown that fails on single, bulk or tenant delete is flagged on that device's `device.delete` audit row and on the page, because the device alert cascades away with the row, and the tenant delete form carries the serial recovery override). Previously 2026-11-03 (tenant delete walks every device through the device delete cascade first and the service refuses a tenant that still has devices, so a deleted tenant's serials answer revoked and its broker clients are torn down or named in the audit row). Previously 2026-10-06 (a tenant at its abuse cap cannot add a user, a new device, or another alert that day; updating a device that already exists still lands, and zero turns that one cap off). Previously 2026-09-29 (admin list, pair, and secret pages render flash from a registered code, so a crafted query cannot put words on the page). Previously 2026-09-29 (a device asks POST /devices/enroll/status with a signed serial and is told active, revoked, or unknown; only revoked for that serial wipes the cert, and a deleted device's serial is kept so the answer survives the row). Previously 2026-09-28 (the owner of a claimed device can revoke it; that path clears enrollment under a row lock that refuses another tenant's claim, before the cert revoke and cert.clear, and never hands the device to the fallback credential). Previously 2026-09-26 (ten wrong claim-form codes lock that device id until the earliest verified row announces the token already stored for it; an unverified or later key does not clear the lock). Previously 2026-09-25 (a device is told THESADA_MQTT_DEVICE_HOST, never the app's broker URL; a new claim token is stored as an HMAC when THESADA_CLAIM_HASH_KEY is set and a legacy SHA-256 still matches). Previously 2026-09-23 (magic-link limiter checks the client IP before the address cap, that cap sits above one client's budget, an address rejection does not spend the client's cap, and the two caps are reserved together). Previously 2026-09-05 (retained MQTT deliveries never act as live; legacy cli/response tap removed; revoke and delete gate on the recovery path. Prior: device CLI pulls gated on pairing state; hands-off
 recovery refuses to run when the shared fallback credential is not
 connectable; unauthenticated device enrollment surface; device-facing
 enrollment endpoints address the row by its primary key and the claim

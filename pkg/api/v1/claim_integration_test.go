@@ -53,6 +53,7 @@ func announceVerified(t *testing.T, env *servicetest.Env, deviceID, token string
 }
 
 func TestDeviceClaimJSON(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	api := apiv1.New(env.Cfg, env.Services, nil, nil)
 	var provisioned []string

@@ -15,8 +15,9 @@ import (
 
 // TestMigration0043_ChannelsFromOldColumns rolls the schema back to before 0043,
 // seeds the old shape, then runs the 0043 body on the production migrate role
-// (thesada_app: owner, NOBYPASSRLS, FORCE RLS on), as the runner does.
+// (thesada_app_migrate: owner, NOBYPASSRLS, FORCE RLS on), as the runner does.
 func TestMigration0043_ChannelsFromOldColumns(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const tenant = "mig43"
@@ -51,7 +52,7 @@ func TestMigration0043_ChannelsFromOldColumns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := pgx.BeginFunc(mctx, env.Pools.App, func(tx pgx.Tx) error {
+		if err := pgx.BeginFunc(mctx, env.Migrate, func(tx pgx.Tx) error {
 			_, err := tx.Exec(mctx, string(body))
 			return err
 		}); err != nil {
@@ -96,6 +97,7 @@ func TestMigration0043_ChannelsFromOldColumns(t *testing.T) {
 // TestMigration0043_EmptyEmailDoesNotAbort: an account without an address gets no email
 // channel and its email rule stays unlinked, as it never sent, while the others migrate.
 func TestMigration0043_EmptyEmailDoesNotAbort(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const tenant = "mig43e"
@@ -127,7 +129,7 @@ func TestMigration0043_EmptyEmailDoesNotAbort(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := pgx.BeginFunc(mctx, env.Pools.App, func(tx pgx.Tx) error {
+		if err := pgx.BeginFunc(mctx, env.Migrate, func(tx pgx.Tx) error {
 			_, err := tx.Exec(mctx, string(body))
 			return err
 		}); err != nil {

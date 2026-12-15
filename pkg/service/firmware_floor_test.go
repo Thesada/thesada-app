@@ -8,22 +8,22 @@ func TestFirmwareMeetsFloor(t *testing.T) {
 		version *string
 		want    bool
 	}{
-		{fwv("1.4.5"), true},
-		{fwv("v1.4.5"), true},
-		{fwv("1.4.10"), true},
-		{fwv("1.5.0"), true},
-		{fwv("26.11.1"), true},
-		{fwv("26.11.1-dev"), true},
-		{fwv("1.4.4"), false},
-		{fwv("1.3.9"), false},
-		{fwv("v1.4.4"), false},
-		{fwv("0.9.99"), false},
+		{new("1.4.5"), true},
+		{new("v1.4.5"), true},
+		{new("1.4.10"), true},
+		{new("1.5.0"), true},
+		{new("26.11.1"), true},
+		{new("26.11.1-dev"), true},
+		{new("1.4.4"), false},
+		{new("1.3.9"), false},
+		{new("v1.4.4"), false},
+		{new("0.9.99"), false},
 		{nil, false},
-		{fwv(""), false},
-		{fwv("1.4"), false},
-		{fwv("1.4.x"), false},
-		{fwv("1.+4.5"), false},
-		{fwv("unknown"), false},
+		{new(""), false},
+		{new("1.4"), false},
+		{new("1.4.x"), false},
+		{new("1.+4.5"), false},
+		{new("unknown"), false},
 	}
 	for _, tc := range cases {
 		if got := FirmwareMeetsFloor(tc.version); got != tc.want {
@@ -35,5 +35,3 @@ func TestFirmwareMeetsFloor(t *testing.T) {
 		}
 	}
 }
-
-func fwv(s string) *string { return &s }

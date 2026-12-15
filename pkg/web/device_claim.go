@@ -43,7 +43,7 @@ const claimRateFallback = 5
 // handleDeviceClaimForm renders the claim form.
 func (s *Server) handleDeviceClaimForm(w http.ResponseWriter, r *http.Request) {
 	id, code := service.ClaimFormPrefill(r.URL.Query().Get("device_id"), r.URL.Query().Get("code"))
-	s.render(w, r, "device-claim.html", map[string]interface{}{
+	s.render(w, r, "device-claim.html", map[string]any{
 		"Title":     "Claim a device",
 		"DeviceID":  id,
 		"ClaimCode": code,
@@ -176,7 +176,7 @@ func (s *Server) deviceClaimTopicPrefix(tenantID, deviceID string) string {
 // so a wrong guess is not written back into the page.
 func (s *Server) claimError(w http.ResponseWriter, r *http.Request, msg string) {
 	id, _ := service.ClaimFormPrefill(r.FormValue("device_id"), "")
-	s.renderStatus(w, r, http.StatusBadRequest, "device-claim.html", map[string]interface{}{
+	s.renderStatus(w, r, http.StatusBadRequest, "device-claim.html", map[string]any{
 		"Title":     "Claim a device",
 		"Error":     msg,
 		"DeviceID":  id,

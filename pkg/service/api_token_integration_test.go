@@ -20,6 +20,7 @@ import (
 )
 
 func TestApiTokenService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	tokens := env.Services.ApiTokens
 	auth := env.Services.Auth

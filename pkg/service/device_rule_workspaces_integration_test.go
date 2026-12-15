@@ -11,6 +11,7 @@ import (
 )
 
 func TestDeviceRuleWorkspacesService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	rw := env.Services.RuleWorkspaces
 	dev := env.Services.Devices

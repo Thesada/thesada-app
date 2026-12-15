@@ -2,12 +2,16 @@
 const fs = require("fs");
 const vm = require("vm");
 
-const on = {};
+// Every listener per type, like a real document, so a second one is not lost.
+const listeners = {};
+const on = new Proxy({}, {
+  get: (_, t) => (listeners[t] ? (ev) => listeners[t].forEach((f) => f(ev)) : undefined),
+});
 let confirmAnswer = true;
 let confirms = 0;
 vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), {
   document: {
-    addEventListener: (t, f) => { on[t] = f; },
+    addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
     querySelectorAll: () => [],
   },
   window: { confirm: () => { confirms++; return confirmAnswer; } },

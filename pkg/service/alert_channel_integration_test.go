@@ -12,6 +12,7 @@ import (
 )
 
 func TestNotificationChannels(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	al := env.Services.Alerts
 	ctx := context.Background()

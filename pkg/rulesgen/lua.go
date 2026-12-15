@@ -119,12 +119,12 @@ func nameMatch(r Rule, field string) string {
 }
 
 func writeTemperature(b *strings.Builder, rules []Rule, idx []int) {
-	b.WriteString("\n-- Temperature. Thresholds are Celsius (temp_c), the message shows the\n-- configured unit. A probe without a reading arrives as stale.\n")
+	b.WriteString("\n-- Temperature. Thresholds are Celsius (temp_c), the message shows the\n-- configured unit. A probe without a reading arrives as stale or without temp_c.\n")
 	b.WriteString("EventBus.subscribe(\"temperature\", function(data)\n")
 	b.WriteString("  if not data.sensors then return end\n")
-	b.WriteString("  for _, s in ipairs(data.sensors) do\n")
-	b.WriteString("    local id = s.address or s.name\n")
-	b.WriteString("    if s.stale then\n")
+	b.WriteString("  for n, s in ipairs(data.sensors) do\n")
+	b.WriteString("    local id = s.address or s.name or (\"#\" .. n)\n")
+	b.WriteString("    if s.stale or s.temp_c == nil then\n")
 	for _, i := range idx {
 		fmt.Fprintf(b, "      clear(%s)\n", ruleKey(rules[i], i+1, "id"))
 	}
@@ -134,7 +134,7 @@ func writeTemperature(b *strings.Builder, rules []Rule, idx []int) {
 		fmt.Fprintf(b, "      do -- rule %d\n", i+1)
 		fmt.Fprintf(b, "        local key = %s\n", ruleKey(r, i+1, "id"))
 		fmt.Fprintf(b, "        if %s%s then\n", nameMatch(r, "s.name"), cmp(r, "s.temp_c"))
-		fire(b, r, "          ", `s.name .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. `+LuaString(r.Msg))
+		fire(b, r, "          ", `(s.name or id) .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. `+LuaString(r.Msg))
 		b.WriteString("        else\n          clear(key)\n        end\n      end\n")
 	}
 	b.WriteString("    end\n  end\nend)\n")
@@ -144,13 +144,14 @@ func writeCurrent(b *strings.Builder, rules []Rule, idx []int) {
 	b.WriteString("\n-- Current channels.\n")
 	b.WriteString("EventBus.subscribe(\"current\", function(data)\n")
 	b.WriteString("  if not data.channels then return end\n")
-	b.WriteString("  for _, ch in ipairs(data.channels) do\n")
+	b.WriteString("  for n, ch in ipairs(data.channels) do\n")
+	b.WriteString("    local id = ch.name or (\"#\" .. n)\n")
 	for _, i := range idx {
 		r := rules[i]
 		fmt.Fprintf(b, "    do -- rule %d\n", i+1)
-		fmt.Fprintf(b, "      local key = %s\n", ruleKey(r, i+1, "ch.name"))
-		fmt.Fprintf(b, "      if %s%s then\n", nameMatch(r, "ch.name"), cmp(r, "ch.current_a"))
-		fire(b, r, "        ", `ch.name .. ": " .. ch.current_a .. "A - " .. `+LuaString(r.Msg))
+		fmt.Fprintf(b, "      local key = %s\n", ruleKey(r, i+1, "id"))
+		fmt.Fprintf(b, "      if ch.current_a ~= nil and %s%s then\n", nameMatch(r, "ch.name"), cmp(r, "ch.current_a"))
+		fire(b, r, "        ", `id .. ": " .. ch.current_a .. "A - " .. `+LuaString(r.Msg))
 		b.WriteString("      else\n        clear(key)\n      end\n    end\n")
 	}
 	b.WriteString("  end\nend)\n")

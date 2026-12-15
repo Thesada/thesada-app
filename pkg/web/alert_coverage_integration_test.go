@@ -20,6 +20,7 @@ const unheardBanner = "Nobody gets alerts for this tenant."
 // and no subscriber, and goes once someone subscribes. The admin tenants list
 // shows the subscriber count.
 func TestAlertCoverageBanner(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	ctx := context.Background()

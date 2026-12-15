@@ -80,7 +80,7 @@ func TestDeviceClaimTopicPrefixShape(t *testing.T) {
 // zero-valued config falls back to the spec figure rather than to unlimited.
 func TestClaimLimiterHonoursConfiguredCap(t *testing.T) {
 	l := newClaimLimiter(&config.Config{DeviceClaimMaxPerHour: 5})
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if !l.Allow("user-1") {
 			t.Fatalf("claim %d must be allowed under a cap of 5", i+1)
 		}
@@ -96,7 +96,7 @@ func TestClaimLimiterHonoursConfiguredCap(t *testing.T) {
 func TestClaimLimiterFallsBackToSpecDefault(t *testing.T) {
 	for _, cfg := range []*config.Config{nil, {}, {DeviceClaimMaxPerHour: 0}} {
 		l := newClaimLimiter(cfg)
-		for i := 0; i < claimRateFallback; i++ {
+		for i := range claimRateFallback {
 			if !l.Allow("user") {
 				t.Fatalf("claim %d must be allowed under the fallback cap", i+1)
 			}

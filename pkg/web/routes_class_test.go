@@ -11,6 +11,7 @@ import (
 var webRoutes = map[string]routetest.Class{
 	"GET /static/":                                            routetest.Public,
 	"GET /sw.js":                                              routetest.Public,
+	"GET /robots.txt":                                         routetest.Public,
 	"GET /":                                                   routetest.Public,
 	"GET /login":                                              routetest.Public,
 	"POST /login":                                             routetest.Public,
@@ -77,6 +78,7 @@ var webRoutes = map[string]routetest.Class{
 	"POST /admin/tenants/{slug}/users/{user_id}/send-reset":   routetest.Admin,
 	"POST /admin/tenants/{slug}/users/{user_id}/toggle-admin": routetest.Admin,
 	"POST /admin/tenants/{slug}/users/{user_id}/delete":       routetest.Admin,
+	"POST /admin/tenants/{slug}/users/{user_id}/clear-2fa":    routetest.Admin,
 	"GET /admin/devices":                                      routetest.Admin,
 	"POST /admin/devices/bulk":                                routetest.Admin,
 	"POST /admin/devices/{id}/reassign":                       routetest.Admin,

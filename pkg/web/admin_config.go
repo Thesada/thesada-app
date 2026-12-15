@@ -58,7 +58,7 @@ func (s *Server) handleAdminDeviceConfig(w http.ResponseWriter, r *http.Request)
 
 	device, err := s.services.Devices.GetByIDAny(r.Context(), id)
 	if err != nil {
-		// A real backend error must not masquerade as 404 (AGENTS.md: fail loud).
+		// A real backend error must not masquerade as 404 (fail loud).
 		slog.Error("device lookup failed", "device", id, "err", err)
 		http.Error(w, "device lookup failed", http.StatusInternalServerError)
 		return
@@ -78,16 +78,16 @@ func (s *Server) handleAdminDeviceConfig(w http.ResponseWriter, r *http.Request)
 	// be stale; saveConfig still requires a fresh `Load from device`
 	// before it will diff (originalConfig stays null until live load).
 	//
-	var lastSnapshot map[string]interface{}
+	var lastSnapshot map[string]any
 	if snap, ferr := s.services.DeviceFiles.Latest(r.Context(), device.TenantID, device.ID, "config.json"); ferr == nil && snap != nil {
-		lastSnapshot = map[string]interface{}{
+		lastSnapshot = map[string]any{
 			"Content":   snap.Content,
 			"UpdatedAt": snap.UpdatedAt,
 			"Source":    snap.Source,
 		}
 	}
 
-	s.render(w, r, "admin-device-config.html", map[string]interface{}{
+	s.render(w, r, "admin-device-config.html", map[string]any{
 		"Device":            device,
 		"TopicPrefix":       topicPrefix,
 		"CLITimeoutSeconds": int(s.cfg.CLIRequestTimeout.Seconds()),
@@ -124,7 +124,7 @@ func (s *Server) handleAdminDeviceConfigCmd(w http.ResponseWriter, r *http.Reque
 
 	device, err := s.services.Devices.GetByIDAny(r.Context(), id)
 	if err != nil {
-		// A real backend error must not masquerade as 404 (AGENTS.md: fail loud).
+		// A real backend error must not masquerade as 404 (fail loud).
 		slog.Error("device lookup failed", "device", id, "err", err)
 		http.Error(w, "device lookup failed", http.StatusInternalServerError)
 		return
@@ -143,6 +143,18 @@ func (s *Server) handleAdminDeviceConfigCmd(w http.ResponseWriter, r *http.Reque
 	if req.Command == "" {
 		http.Error(w, "command required", http.StatusBadRequest)
 		return
+	}
+	if req.Command == "config.set" {
+		var stored string
+		if snap, err := s.services.DeviceFiles.Latest(r.Context(), device.TenantID, device.ID, configSnapshotKey); err != nil {
+			slog.Error("config.set check: config snapshot read failed", "device", device.DeviceID, "err", err)
+		} else if snap != nil {
+			stored = snap.Content
+		}
+		if msg := configSetRefusal(req.Payload, stored); msg != "" {
+			http.Error(w, msg, http.StatusBadRequest)
+			return
+		}
 	}
 
 	// A config change must not run beside a staged write that already passed the guard.
@@ -322,14 +334,14 @@ func (s *Server) handleAdminDeviceConfigCmdResult(w http.ResponseWriter, r *http
 	if entry == nil {
 		// Either never existed, already consumed, or pruned by TTL. Treat
 		// as terminal-unknown so the frontend stops polling.
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status": "expired",
 			"error":  "request id not found (expired or already read)",
 		})
 		return
 	}
 
-	out := map[string]interface{}{"status": string(entry.Status)}
+	out := map[string]any{"status": string(entry.Status)}
 	if entry.Response != nil {
 		out["response"] = entry.Response
 	}
@@ -371,14 +383,14 @@ func (s *Server) snapshotFromCmdResponse(parentCtx context.Context, tenantID str
 }
 
 func joinOutput(lines []string) string {
-	result := ""
+	var result strings.Builder
 	for i, l := range lines {
 		if i > 0 {
-			result += "\n"
+			result.WriteString("\n")
 		}
-		result += l
+		result.WriteString(l)
 	}
-	return result
+	return result.String()
 }
 
 // cliWriteRequest is the JSON body for the /admin/devices/{id}/config/write endpoint.
@@ -402,7 +414,7 @@ func (s *Server) handleAdminDeviceConfigWrite(w http.ResponseWriter, r *http.Req
 
 	device, err := s.services.Devices.GetByIDAny(r.Context(), id)
 	if err != nil {
-		// A real backend error must not masquerade as 404 (AGENTS.md: fail loud).
+		// A real backend error must not masquerade as 404 (fail loud).
 		slog.Error("device lookup failed", "device", id, "err", err)
 		http.Error(w, "device lookup failed", http.StatusInternalServerError)
 		return
@@ -480,7 +492,14 @@ func (s *Server) handleAdminDeviceConfigWrite(w http.ResponseWriter, r *http.Req
 const snapshotUpsertTimeout = 10 * time.Second
 
 func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, device *service.Device, topicPrefix, path, content string, userID *uuid.UUID) {
-	defer s.releaseDeviceWrite(device.ID, claim)
+	s.runCLIWriteThen(parentCtx, reqID, claim, device, topicPrefix, path, content, userID,
+		func() { s.releaseDeviceWrite(device.ID, claim) })
+}
+
+// runCLIWriteThen is runCLIWrite with the claim release left to release, so a
+// caller with a step after the write (the rules lua.reload) keeps the claim.
+func (s *Server) runCLIWriteThen(parentCtx context.Context, reqID, claim uuid.UUID, device *service.Device, topicPrefix, path, content string, userID *uuid.UUID, release func()) {
+	defer release()
 	// A stall between claim and here (the audit write) may have let another write take over.
 	if !s.renewDeviceWrite(device.ID, claim, writeClaimTTL(s.cfg.CLIRequestTimeout, len(content))) {
 		s.cliRequests.markError(reqID, reqStatusError, "another write took over this device, nothing was sent")
@@ -493,7 +512,7 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 		// A read marker goes out as "", which the guard then checks on the device.
 		content = service.BlankMaskMarkers(content)
 		if msg := configWriteRefusal(path, content, s.blankSecretLookup(parentCtx, device, content)); msg != "" {
-			s.releaseDeviceWrite(device.ID, claim)
+			release()
 			s.cliRequests.markError(reqID, reqStatusError, msg)
 			return
 		}
@@ -506,7 +525,7 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 		// It spans the claim, so a read of the old file stays stale if the mark after the rename fails.
 		var err error
 		if change, err = s.markConfigChanging(parentCtx, device, writeClaimTTL(s.cfg.CLIRequestTimeout, len(content))); err != nil {
-			s.releaseDeviceWrite(device.ID, claim)
+			release()
 			s.cliRequests.markError(reqID, reqStatusError, "could not record the config change, nothing was sent")
 			return
 		}
@@ -522,7 +541,7 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 			}
 		}
 		// Release before the entry turns terminal, so a write posted on 'done' is not a 409.
-		s.releaseDeviceWrite(device.ID, claim)
+		release()
 		if f != nil {
 			s.cliRequests.markError(reqID, f.status, f.msg)
 		} else {
@@ -542,14 +561,14 @@ func (s *Server) runCLIWrite(parentCtx context.Context, reqID, claim uuid.UUID, 
 			if merr := s.endConfigChange(parentCtx, device, change); merr != nil {
 				slog.Error("mark config changed after a failed store", "device", device.DeviceID, "err", merr)
 			}
-			s.releaseDeviceWrite(device.ID, claim)
+			release()
 			s.cliRequests.markError(reqID, reqStatusError, fmt.Sprintf(
 				"%d bytes written to config.json on the device, but the app could not record them. "+
 					"Load from device on the config page to refresh", len(contentBytes)))
 			return
 		}
 	}
-	s.releaseDeviceWrite(device.ID, claim)
+	release()
 
 	s.cliRequests.markDone(reqID, &mqtt.CLIResponse{
 		Cmd: "fs.write",
@@ -659,11 +678,10 @@ func writeChunkCount(n int) int { return (n + writeChunkSize - 1) / writeChunkSi
 // readbackChunkSize is one fs.cat read when a timed-out rename is checked.
 const readbackChunkSize = 2048
 
-// writeSteps is the CLI round trips a write may take: chunks, fs.cat, fs.mv,
-// the staging check, then fs.rm or a full readback of the destination, plus a
-// read of a masked staged copy.
+// writeSteps is the worst-case CLI round trips of a write: chunks, the size check
+// and its masked read, fs.mv, the staging check and a second masked read, fs.rm.
 func writeSteps(n int) int {
-	return writeChunkCount(n) + 3 + max(1, (n+readbackChunkSize-1)/readbackChunkSize) + maskedReadSteps(n)
+	return writeChunkCount(n) + 4 + 2*maskedReadSteps(n)
 }
 
 // maskedReadSteps bounds the read of a masked staged copy of n bytes. Markers and
@@ -680,9 +698,24 @@ func configWriteRefusal(path, content string, check func(field string) (bool, er
 	if err != nil {
 		return "config.json is not one JSON object, nothing was sent"
 	}
+	if dup := service.DuplicateWifiSSIDs(content); len(dup) > 0 {
+		return fmt.Sprintf("config.json lists the WiFi network %q twice. The device keeps one password per network name, "+
+			"remove one of them, nothing was sent", dup[0])
+	}
+	if paths := service.URLCredentialPaths(content); len(paths) > 0 {
+		return fmt.Sprintf("config.json has a password inside a URL at %s. The app never sends or stores one, "+
+			"put it in its own field or set it over serial, nothing was sent", strings.Join(paths, ", "))
+	}
 	if len(unknown) > 0 {
-		return fmt.Sprintf("config.json has %s empty and the app cannot check it on the device. "+
+		var msg strings.Builder
+		fmt.Fprintf(&msg, "config.json has %s empty and the app cannot check it on the device. "+
 			"Enter its value, or leave the key out if the device does not use it, nothing was sent", strings.Join(unknown, ", "))
+		for _, p := range unknown {
+			if hint, ok := unknownLeafHints[p]; ok {
+				msg.WriteString(". " + hint)
+			}
+		}
+		return msg.String()
 	}
 	const refusal = "config.json has empty secret fields (snapshots and the editor never show secrets), " +
 		"writing it would erase the device's secrets. Change settings with Push config keys, nothing was sent"
@@ -699,6 +732,56 @@ func configWriteRefusal(path, content string, check func(field string) (bool, er
 		}
 	}
 	return ""
+}
+
+// wifiSSIDKeyRE is the config.set key of one network, or of its SSID.
+var wifiSSIDKeyRE = regexp.MustCompile(`^wifi\.networks\.([0-9]+)(\.ssid)?$`)
+
+// configSetRefusal checks one config.set like configWriteRefusal checks a file:
+// no SSID another stored network uses, no password inside a URL. A missing
+// stored config skips the SSID check, the device decides then.
+// in: payload "<key> <value>", stored config.json content. out: message or "".
+func configSetRefusal(payload, stored string) string {
+	key, value, _ := strings.Cut(strings.TrimSpace(payload), " ")
+	if service.HasURLCredential(value) {
+		return key + " holds a password inside a URL. The app never sends or stores one, " +
+			"put it in its own field or set it over serial, nothing was sent"
+	}
+	if key == "wifi.networks" {
+		if dup := service.DuplicateWifiSSIDs(`{"wifi":{"networks":` + value + `}}`); len(dup) > 0 {
+			return fmt.Sprintf("wifi.networks lists %q twice. The device keeps one password per network name, nothing was sent", dup[0])
+		}
+		return ""
+	}
+	m := wifiSSIDKeyRE.FindStringSubmatch(key)
+	if m == nil {
+		return ""
+	}
+	var ssid string
+	if m[2] == "" {
+		var network map[string]any
+		if json.Unmarshal([]byte(value), &network) != nil {
+			return ""
+		}
+		if ssid, _ = network["ssid"].(string); ssid == "" {
+			return ""
+		}
+	} else if json.Unmarshal([]byte(value), &ssid) != nil {
+		ssid = value
+	}
+	idx, _ := strconv.Atoi(m[1])
+	for i, other := range service.WifiSSIDsByIndex(stored) {
+		if i != idx && other != "" && other == ssid {
+			return fmt.Sprintf("network %d already uses the SSID %q. The device keeps one password per network name, nothing was sent", i, ssid)
+		}
+	}
+	return ""
+}
+
+// unknownLeafHints adds a line to the refusal of an empty leaf the store has no field for.
+var unknownLeafHints = map[string]string{
+	"cellular.sim_pin": "Snapshots and the editor never keep the SIM PIN, so type it in again. " +
+		"A SIM locked with a PIN stays off the network without it",
 }
 
 // firmwareRefusal stops a staged write before dispatch on firmware that does not echo req_id,
@@ -833,7 +916,7 @@ func stagedWrite(parentCtx context.Context, cli cliSender, timeout time.Duration
 		return f
 	}
 
-	for i := 0; i < total; i++ {
+	for i := range total {
 		start := i * writeChunkSize
 		end := min(start+writeChunkSize, len(content))
 		chunk := content[start:end]
@@ -948,14 +1031,19 @@ func renameReadback(timedOut *writeFailure, step writeStep, cleanup func(*writeF
 	case f == nil || resp == nil || !outputHasPrefix(resp.Output, "File not found"):
 		return unknown
 	}
+	landed := func() error {
+		slog.Warn("device.file_write.rename_confirmed", "path", path, "reason", "fs.mv reply timed out")
+		return nil
+	}
 	// A size match alone could be another file, so the bytes must match too.
+	var got strings.Builder
 	for off := 0; off < size; {
 		resp, f = read(path, off, readbackChunkSize)
 		if off == 0 && f == nil && resp.Total != nil && *resp.Total != size {
 			if !maskedCopyMatches(step, cli, topicPrefix, path, content, *resp.Total) {
 				return unknown
 			}
-			break
+			return landed()
 		}
 		// A late reply without req_id can carry another offset's bytes.
 		if f != nil || resp.Total == nil || *resp.Total != size || resp.Data == nil ||
@@ -963,13 +1051,17 @@ func renameReadback(timedOut *writeFailure, step writeStep, cleanup func(*writeF
 			return unknown
 		}
 		end := off + len(*resp.Data)
-		if end == off || end > size || *resp.Data != string(content[off:end]) {
+		if end == off || end > size {
 			return unknown
 		}
+		got.WriteString(*resp.Data)
 		off = end
 	}
-	slog.Warn("device.file_write.rename_confirmed", "path", path, "reason", "fs.mv reply timed out")
-	return nil
+	// A masked copy can keep the size, so other bytes still compare masked.
+	if got.String() != string(content) && !service.MaskedConfigEqual(string(content), got.String()) {
+		return unknown
+	}
+	return landed()
 }
 
 // ackedBytes parses the byte count of an fs.write/fs.append ack for staged.
@@ -1085,7 +1177,7 @@ func (s *Server) handleAdminDeviceConfigHistory(w http.ResponseWriter, r *http.R
 	// Super-admin handler - GetByIDAny is the cross-tenant lookup.
 	device, err := s.services.Devices.GetByIDAny(r.Context(), id)
 	if err != nil {
-		// A real backend error must not masquerade as 404 (AGENTS.md: fail loud).
+		// A real backend error must not masquerade as 404 (fail loud).
 		slog.Error("device lookup failed", "device", id, "err", err)
 		http.Error(w, "device lookup failed", http.StatusInternalServerError)
 		return

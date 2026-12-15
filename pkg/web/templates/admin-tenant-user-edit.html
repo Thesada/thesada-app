@@ -32,6 +32,12 @@
     <button type="submit" class="px-4 py-2 rounded bg-sky-600 hover:bg-sky-500 text-white text-sm">Send password reset email</button>
     <p class="text-xs text-slate-500 mt-1">Sends a 30-minute reset link to {{.EditUser.Email}}.</p>
   </form>
+  <form method="POST" action="/admin/tenants/{{.Tenant.ID}}/users/{{.EditUser.ID}}/clear-2fa" class="mt-4"
+        data-confirm="Clear the authenticator and every passkey of {{.EditUser.Email}}?">
+    <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <button type="submit" class="px-4 py-2 rounded bg-amber-600 hover:bg-amber-700 text-white text-sm">Clear authenticator and passkeys</button>
+    <p class="text-xs text-slate-500 mt-1">For a user locked out of their second factor. Turns the authenticator code off and removes every passkey, the password stays.</p>
+  </form>
 </div>
 
 {{if ne .EditUser.ID .Me.ID}}

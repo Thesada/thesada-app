@@ -16,6 +16,7 @@ import (
 )
 
 func TestHandleSensor_RetainedReplayIsNotALiveReading(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	const tenant, dev = "sens-ret", "dev-ret"

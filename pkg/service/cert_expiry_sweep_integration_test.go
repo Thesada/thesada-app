@@ -16,6 +16,7 @@ import (
 // One cert_expiring warn per soon-expiring active certificate, none for a cert
 // with time left, and the alert clears once that certificate is revoked.
 func TestCertExpirySweep_OneWarnPerCertAndClearOnRevoke(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	env.SeedTenant(t, "cx-a")

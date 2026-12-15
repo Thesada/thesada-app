@@ -15,6 +15,7 @@ import (
 // A login whose session row cannot be written answers 500, not a redirect
 // into the dashboard without a session.
 func TestLogin_SessionCreateFailureIs500(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "sess-fail"
@@ -41,6 +42,7 @@ func TestLogin_SessionCreateFailureIs500(t *testing.T) {
 
 // An email-match auto-link that fails says so, instead of the no-account copy.
 func TestOIDCCallback_EmailMatchLinkFailureIsReported(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "oidc-linkfail"

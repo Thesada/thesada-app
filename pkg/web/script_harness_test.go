@@ -19,7 +19,7 @@ var inlineScript = regexp.MustCompile(`(?s)<script nonce="[^"]*">(.*?)</script>`
 // The chart script keeps only the latest response and refetches after a
 // preserved live swap. Runs under node against a stub DOM in testdata.
 func TestChartScriptLatestWinsAndRefetches(t *testing.T) {
-	runScriptHarness(t, "device-detail.html", map[string]interface{}{
+	runScriptHarness(t, "device-detail.html", map[string]any{
 		"Device": sampleDevice(), "NumericMetrics": []string{"temp/boiler", "temp/room"}, "BackHref": "/devices", "BackLabel": "All devices",
 	}, "/chart.json?metric=", "testdata/chart_script.js")
 }
@@ -27,7 +27,7 @@ func TestChartScriptLatestWinsAndRefetches(t *testing.T) {
 // The MQTT page keeps one current WebSocket: no second socket while one is
 // connecting, and a replaced socket's events leave the new one alone.
 func TestMqttScriptKeepsOneSocket(t *testing.T) {
-	runScriptHarness(t, "admin-mqtt.html", map[string]interface{}{
+	runScriptHarness(t, "admin-mqtt.html", map[string]any{
 		"DefaultPattern": "thesada/acme/#", "TopicRoot": "thesada",
 	}, "/admin/mqtt/ws", "testdata/mqtt_script.js")
 }
@@ -63,7 +63,7 @@ func nodeOrSkip(t *testing.T) string {
 
 // runScriptHarness renders page, pulls the inline script containing marker
 // and runs it under node with the harness.
-func runScriptHarness(t *testing.T, page string, data map[string]interface{}, marker, harnessPath string) {
+func runScriptHarness(t *testing.T, page string, data map[string]any, marker, harnessPath string) {
 	t.Helper()
 	node := nodeOrSkip(t)
 	s := &Server{}

@@ -1,0 +1,4 @@
+# Advisories the sec-vuln gate tolerates. One GO-YYYY-NNNN id per line, then
+# the reason. # comments and blank lines ignored. scripts/check-govulncheck.sh
+# fails any reachable advisory not listed here, and any listed id that is no
+# longer reported, so a fixed advisory forces its line out.

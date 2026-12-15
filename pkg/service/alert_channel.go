@@ -33,8 +33,9 @@ type NotificationChannel struct {
 	Confirmed bool `json:"confirmed"`
 }
 
-// channelTargetSQL is the live target: the account email for a follows_account row.
-const channelTargetSQL = `CASE WHEN c.follows_account THEN u.email::text ELSE c.target END`
+// ChannelTargetSQL is the live target: the account email for a follows_account row.
+// It reads notification_channels as c and users as u.
+const ChannelTargetSQL = `CASE WHEN c.follows_account THEN u.email::text ELSE c.target END`
 
 // channelConfirmedSQL holds for every channel (alias c) that may receive alerts.
 const channelConfirmedSQL = `(c.kind <> 'email' OR c.follows_account OR c.confirmed_at IS NOT NULL)`
@@ -107,7 +108,7 @@ func (s *AlertService) ListChannels(ctx context.Context, tenantID string, userID
 	var out []NotificationChannel
 	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT c.id, c.user_id, c.kind, `+channelTargetSQL+`, c.label, c.enabled, c.created_at, c.follows_account,
+			SELECT c.id, c.user_id, c.kind, `+ChannelTargetSQL+`, c.label, c.enabled, c.created_at, c.follows_account,
 			       `+channelConfirmedSQL+`
 			FROM notification_channels c JOIN users u ON u.id = c.user_id
 			WHERE c.user_id = $1 ORDER BY c.follows_account DESC, c.created_at, c.id`, userID)

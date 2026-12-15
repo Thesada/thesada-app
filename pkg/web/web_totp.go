@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"time"
@@ -15,12 +16,13 @@ import (
 const (
 	totpPendingCookie = "totp_pending"
 	totpSetupCookie   = "totp_setup"
+	loginReturnCookie = "login_rt"
 )
 
 // continueLocalLogin opens a session, or a second-factor challenge when the
-// account enrolled TOTP or a passkey.
-// in: writer, request, user, session method. out: redirect or 500.
-func (s *Server) continueLocalLogin(w http.ResponseWriter, r *http.Request, u *service.User, method string) {
+// account enrolled TOTP or a passkey. A vetted rt rides the challenge in a cookie.
+// in: writer, request, user, session method, rt ("" for /devices). out: redirect or 500.
+func (s *Server) continueLocalLogin(w http.ResponseWriter, r *http.Request, u *service.User, method, rt string) {
 	secret, keys, err := s.services.Auth.SecondFactors(u.TenantID, u.ID)
 	if err != nil {
 		slog.Error("auth.totp.lookup_failed", "user_id", u.ID, "err", err)
@@ -28,7 +30,7 @@ func (s *Server) continueLocalLogin(w http.ResponseWriter, r *http.Request, u *s
 		return
 	}
 	if secret == "" && !keys {
-		s.startSessionAndRedirect(w, r, u, method, "/devices")
+		s.startSessionAndRedirect(w, r, u, method, safeReturn(rt, "/devices"))
 		return
 	}
 	token, expires, err := s.services.Auth.BeginTOTPLogin(u.TenantID, u.ID, method)
@@ -41,6 +43,15 @@ func (s *Server) continueLocalLogin(w http.ResponseWriter, r *http.Request, u *s
 		Name: totpPendingCookie, Value: token, Path: "/login",
 		Expires: expires, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
+	if rt != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name: loginReturnCookie, Value: url.QueryEscape(rt), Path: "/login",
+			Expires: expires, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+		})
+	} else {
+		// An abandoned challenge's target must not ride this one.
+		clearCookie(w, loginReturnCookie, "/login", http.SameSiteLaxMode)
+	}
 	slog.Info("auth.totp.state_change",
 		"from", method, "to", "challenged",
 		"user_id", u.ID, "tenant", u.TenantID)
@@ -62,7 +73,7 @@ func (s *Server) handleTOTPForm(w http.ResponseWriter, r *http.Request) {
 // secondFactorData tells the second-factor page which methods to show.
 // An unknown or expired challenge shows the code form, the submit then sends the user back to /login.
 // in: challenge token, extra fields. out: template data.
-func (s *Server) secondFactorData(token string, extra map[string]interface{}) map[string]interface{} {
+func (s *Server) secondFactorData(token string, extra map[string]any) map[string]any {
 	totpOn, keys, err := s.services.Auth.PendingFactorsAny(token)
 	if err != nil && !errors.Is(err, service.ErrExpired) {
 		slog.Error("auth.totp.factors_failed", "err", err)
@@ -73,11 +84,9 @@ func (s *Server) secondFactorData(token string, extra map[string]interface{}) ma
 
 // secondFactorPage builds the page data. With no factor to offer, its message beats
 // an error from extra, as there is no form left to retry. in: offers, message, extra. out: data.
-func secondFactorPage(hasTOTP, hasPasskey bool, msg string, extra map[string]interface{}) map[string]interface{} {
-	data := map[string]interface{}{"HasTOTP": hasTOTP, "HasPasskey": hasPasskey}
-	for k, v := range extra {
-		data[k] = v
-	}
+func secondFactorPage(hasTOTP, hasPasskey bool, msg string, extra map[string]any) map[string]any {
+	data := map[string]any{"HasTOTP": hasTOTP, "HasPasskey": hasPasskey}
+	maps.Copy(data, extra)
 	if msg != "" {
 		data["Error"] = msg
 	}
@@ -109,10 +118,8 @@ func (s *Server) handleTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := s.clientIP(r)
 	if !s.services.Auth.AllowTOTPAttempt(ip) {
-		data := map[string]interface{}{"Error": "Too many attempts. Wait a few minutes and try again.", "HasTOTP": true}
-		if c, cerr := r.Cookie(totpPendingCookie); cerr == nil && c.Value != "" {
-			data = s.secondFactorData(c.Value, map[string]interface{}{"Error": data["Error"]})
-		}
+		// No factor lookup: a capped caller gets no database work on the admin pool.
+		data := map[string]any{"Error": "Too many attempts. Wait a few minutes and try again.", "HasTOTP": true}
 		s.renderStatus(w, r, http.StatusTooManyRequests, "login-totp.html", data)
 		return
 	}
@@ -124,24 +131,24 @@ func (s *Server) handleTOTPSubmit(w http.ResponseWriter, r *http.Request) {
 	u, method, err := s.services.Auth.FinishTOTPLoginAny(c.Value, r.PostFormValue("code"))
 	if err != nil {
 		if errors.Is(err, service.ErrBadCredentials) {
-			s.render(w, r, "login-totp.html", s.secondFactorData(c.Value, map[string]interface{}{"Error": "That code is not valid."}))
+			s.render(w, r, "login-totp.html", s.secondFactorData(c.Value, map[string]any{"Error": "That code is not valid."}))
 			return
 		}
 		if errors.Is(err, service.ErrExpired) {
-			s.clearTOTPCookie(w, totpPendingCookie, "/login")
+			clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 			http.Redirect(w, r, "/login", http.StatusFound)
 			return
 		}
 		slog.Error("auth.totp.finish_failed", "err", err)
-		s.clearTOTPCookie(w, totpPendingCookie, "/login")
+		clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 		http.Error(w, "login failed", http.StatusInternalServerError)
 		return
 	}
-	s.clearTOTPCookie(w, totpPendingCookie, "/login")
+	clearCookie(w, totpPendingCookie, "/login", http.SameSiteLaxMode)
 	slog.Info("auth.totp.state_change",
 		"from", "challenged", "to", "passed",
 		"user_id", u.ID, "tenant", u.TenantID, "method", method)
-	s.startSessionAndRedirect(w, r, u, method, "/devices")
+	s.startSessionAndRedirect(w, r, u, method, s.takeLoginReturn(w, r))
 }
 
 // handleTOTPBegin starts authenticator enrollment for a password account.
@@ -208,7 +215,7 @@ func (s *Server) handleTOTPConfirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save authenticator", http.StatusInternalServerError)
 		return
 	}
-	s.clearTOTPCookie(w, totpSetupCookie, "/settings")
+	clearCookie(w, totpSetupCookie, "/settings", http.SameSiteLaxMode)
 	slog.Info("auth.totp.state_change",
 		"from", "pending", "to", "on",
 		"user_id", u.ID, "tenant", u.TenantID)
@@ -273,13 +280,28 @@ func (s *Server) localAccount(w http.ResponseWriter, u *service.User) bool {
 	return true
 }
 
-// clearTOTPCookie expires one TOTP cookie on path.
-// in: writer, cookie name, path. out: Set-Cookie.
-func (s *Server) clearTOTPCookie(w http.ResponseWriter, name, path string) {
+// clearCookie expires a cookie set with the same name, path and SameSite.
+// in: writer, name, path, SameSite. out: Set-Cookie.
+func clearCookie(w http.ResponseWriter, name, path string, sameSite http.SameSite) {
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: "", Path: path, MaxAge: -1,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, Secure: true, SameSite: sameSite,
 	})
+}
+
+// takeLoginReturn reads and clears the challenge's return target, vetted again.
+// in: writer, request. out: rt or /devices.
+func (s *Server) takeLoginReturn(w http.ResponseWriter, r *http.Request) string {
+	c, err := r.Cookie(loginReturnCookie)
+	if err != nil || c.Value == "" {
+		return "/devices"
+	}
+	clearCookie(w, loginReturnCookie, "/login", http.SameSiteLaxMode)
+	rt, err := url.QueryUnescape(c.Value)
+	if err != nil {
+		return "/devices"
+	}
+	return safeReturn(rt, "/devices")
 }
 
 // totpAuthURL is the otpauth link shown while enrollment is pending.

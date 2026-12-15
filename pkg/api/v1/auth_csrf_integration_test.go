@@ -17,6 +17,7 @@ import (
 )
 
 func TestAuthHandlers_RefuseNonJSONBody(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := apiv1.New(env.Cfg, env.Services, nil, nil)
 	const tenant = "apiauth-csrf"

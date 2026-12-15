@@ -171,7 +171,9 @@ func (s *Server) bulkOTACheck(w http.ResponseWriter, r *http.Request) {
 		}
 		topicPrefix := s.deviceTopicPrefix(device)
 		cmdTopic := mqtt.CLICommandTopic(topicPrefix, "ota.check")
-		err = s.mqtt.PublishRaw(cmdTopic, []byte("--force"), 0, false)
+		sendCtx, sendCancel := context.WithTimeout(r.Context(), cliSendTimeout)
+		err = s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), topicPrefix, "ota.check", "--force")
+		sendCancel()
 		s.releaseDeviceWrite(device.ID, claim)
 		if errors.Is(err, mqtt.ErrPublishTimeout) {
 			// The write may still go out, so this device is neither ok nor failed.
@@ -293,7 +295,7 @@ func (s *Server) bulkDeleteDevices(w http.ResponseWriter, r *http.Request) {
 // override, progress. out: redirect target with registered flash codes.
 func (s *Server) bulkDeleteRun(ctx context.Context, user *service.User, devices []*service.Device, tenants, lookupFailed, total int, override bool, progress func(int)) string {
 	v := s.recoveryPath(ctx)
-	var ok, failed, refused, sealed, brokerLive, notStarted, moved int
+	var ok, failed, refused, sealed, brokerLive, notStarted, moved, busy int
 	var revokedKept []string
 	failed = lookupFailed
 	for i, device := range devices {
@@ -321,6 +323,10 @@ func (s *Server) bulkDeleteRun(ctx context.Context, user *service.User, devices 
 		case cascadeMoved:
 			// Not what the operator selected any more, so it counts as not deleted.
 			moved++
+			failed++
+			continue
+		case cascadeBusy:
+			busy++
 			failed++
 			continue
 		case cascadeFailed, cascadeStopped:
@@ -353,7 +359,7 @@ func (s *Server) bulkDeleteRun(ctx context.Context, user *service.User, devices 
 		"user", user.Email,
 		"tenants", tenants,
 		"cross_tenant", tenants > 1,
-		"ok", ok, "failed", failed, "refused", refused, "sealed", sealed, "moved", moved,
+		"ok", ok, "failed", failed, "refused", refused, "sealed", sealed, "moved", moved, "busy", busy,
 		"broker_teardown_failed", brokerLive, "total", total)
 
 	done := flashAdminBulkDeleted
@@ -498,16 +504,16 @@ const auditTimeout = 10 * time.Second
 // access to flip the port back; with all three steps the recovery is
 // fully hands-off.
 //
-// pub() substitutes "{}" for any empty payload because SIM7080G modem-
-// native MQTT silently drops +SMSUB: URCs for zero-length payloads on
-// firmware revision 1951B17 and other pre-LR8.02 revisions. Parent fw
-// cli handler ignores payload content for no-arg commands (cert.clear,
-// restart), so the substitution is fully backward-compatible with the
-// WiFi side.
+// pub() sends through CLISendFor: the req_id envelope from firmware 1.4.5 on,
+// the raw payload below it with an empty one sent as "{}", so no payload goes out empty. SIM7080G modem-native MQTT
+// silently drops +SMSUB: URCs for zero-length payloads on firmware
+// revision 1951B17 and other pre-LR8.02 revisions.
 //
-// in: ctx, server, device pointer (only MQTTTopicPrefix is used), op
+// in: ctx, server, device pointer (MQTTTopicPrefix and FirmwareVersion are read), op
 // label for slog ("device delete" / "bulk delete" / "tenant delete"), recovery path usable
 // (from recoveryPath; the caller already passed destructiveAllowed). out: none.
+//
+// The caller holds the device write claim (clearClaimTTL) from before its first irreversible step.
 func preemptiveCertClear(ctx context.Context, s *Server, device *service.Device, op string, usable bool) {
 	if device.MQTTTopicPrefix == nil || *device.MQTTTopicPrefix == "" {
 		return
@@ -526,11 +532,10 @@ func preemptiveCertClear(ctx context.Context, s *Server, device *service.Device,
 
 	pub := func(cmd string, payload string) bool {
 		topic := mqtt.CLICommandTopic(prefix, cmd)
-		body := []byte(payload)
-		if len(body) == 0 {
-			body = []byte("{}")
-		}
-		if perr := s.mqtt.PublishRaw(topic, body, 0, false); perr != nil {
+		sendCtx, sendCancel := context.WithTimeout(ctx, cliSendTimeout)
+		perr := s.mqtt.CLISendFor(sendCtx, service.FirmwareMeetsFloor(device.FirmwareVersion), prefix, cmd, payload)
+		sendCancel()
+		if perr != nil {
 			slog.Warn(op+": pre-emptive "+cmd+" publish failed",
 				"device", device.ID, "topic", topic, "err", perr)
 			return false
@@ -554,7 +559,13 @@ func preemptiveCertClear(ctx context.Context, s *Server, device *service.Device,
 	// Each step is a precondition for the next, so a failed publish stops the
 	// sequence. Clearing the cert after the port flip did not land leaves the
 	// device dialling the mTLS listener with nothing to present.
-	// Step 1: flip MQTT port from the mTLS listener back to password
+	// Step 1: flip MQTT port from the mTLS listener back to password. The
+	// reply is not awaited, so the mark is not closed: it lapses on its own.
+	if _, err := s.markConfigChanging(ctx, device, cmdClaimTTL(cliSendTimeout)); err != nil {
+		slog.Warn(op+": pre-emptive sequence aborted, could not record the config change",
+			"device", device.ID, "err", err)
+		return
+	}
 	if !pub("config.set", fmt.Sprintf("mqtt.port %d", mqttPortPassword)) {
 		slog.Warn(op+": pre-emptive sequence aborted at port flip",
 			"device", device.ID)
@@ -592,6 +603,9 @@ func (s *Server) auditStoppedJob(ctx context.Context, user *service.User, action
 // audit row need. With less left, the cascade stops before the DB delete.
 const stopMargin = 3 * time.Second
 
+// clearClaimTTL outlasts the pre-emptive clear: three sends, the waits between them and the stamp.
+var clearClaimTTL = cmdClaimTTL(3*cliSendTimeout + 2*time.Second)
+
 // cascadeVerdict is the outcome of one cascadeDeleteOne.
 type cascadeVerdict int
 
@@ -603,6 +617,7 @@ const (
 	cascadeStopped                   // shutdown landed before the DB delete, row kept for a retry
 	cascadeMoved                     // the row left its tenant or is gone since the job read it, nothing touched
 	cascadeNotStarted                // shutdown landed while waiting for the device lock, nothing touched
+	cascadeBusy                      // a write holds the device, nothing touched
 )
 
 // retryGoneEnrollmentReset resets the enrollment of a device whose row is
@@ -671,6 +686,13 @@ func (s *Server) cascadeDeleteOne(jobCtx context.Context, op, opEmail string, de
 			"user", opEmail, "device", device.ID, "device_id", device.DeviceID, "detail", v.reason, "op", op)
 		return cascadeRefused, true
 	}
+	claim, claimed := s.claimDeviceWrite(device.ID, clearClaimTTL)
+	if !claimed {
+		slog.Warn("device.delete.refused", "reason", "write_running",
+			"user", opEmail, "device", device.ID, "device_id", device.DeviceID, "op", op)
+		return cascadeBusy, true
+	}
+	defer s.releaseDeviceWrite(device.ID, claim)
 	if serialRecoveryAccepted(paired, v, override) {
 		slog.Warn("device.delete.serial_recovery_accepted",
 			"user", opEmail, "device", device.ID, "device_id", device.DeviceID, "detail", v.reason, "op", op)

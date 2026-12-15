@@ -57,6 +57,25 @@ func (s *TelemetryService) RecordTelemetry(ctx context.Context, tenantID string,
 	return id, err
 }
 
+// queryTelemetry runs query and appends every row it returns to *out.
+// in: ctx, tx, query, destination slice, query args. out: rows.Err, or nil
+// when rows ran to the end.
+func queryTelemetry(ctx context.Context, tx pgx.Tx, query string, out *[]device_telemetry, args ...any) error {
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t device_telemetry
+		if err := rows.Scan(&t.ID, &t.DevicePK, &t.ReceivedAt, &t.Metric, &t.ValueNum, &t.ValueText, &t.Raw); err != nil {
+			return err
+		}
+		*out = append(*out, t)
+	}
+	return rows.Err()
+}
+
 // LatestPerMetric returns the most recent telemetry row per distinct metric
 // for a single device. Used by the device-detail "current values" panel as a
 // replacement for the legacy heartbeat columns (rssi/heap_free/uptime_s) which
@@ -72,19 +91,7 @@ func (s *TelemetryService) LatestPerMetric(ctx context.Context, tenantID string,
 		ORDER BY metric, received_at DESC`
 	var tel []device_telemetry
 	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, query, devicePk)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var t device_telemetry
-			if err := rows.Scan(&t.ID, &t.DevicePK, &t.ReceivedAt, &t.Metric, &t.ValueNum, &t.ValueText, &t.Raw); err != nil {
-				return err
-			}
-			tel = append(tel, t)
-		}
-		return rows.Err()
+		return queryTelemetry(ctx, tx, query, &tel, devicePk)
 	})
 	if err != nil {
 		return nil, err
@@ -154,7 +161,7 @@ func (s *TelemetryService) History(ctx context.Context, tenantID string, deviceP
 	}
 	var (
 		query string
-		args  []interface{}
+		args  []any
 	)
 	switch rangeName {
 	case "1h", "6h", "24h":
@@ -168,7 +175,7 @@ func (s *TelemetryService) History(ctx context.Context, tenantID string, deviceP
 			  AND value_num IS NOT NULL
 			GROUP BY b
 			ORDER BY b`
-		args = []interface{}{r.bucket, devicePk, metric, r.duration}
+		args = []any{r.bucket, devicePk, metric, r.duration}
 	case "7d", "30d":
 		window := rangeDurationCagg[rangeName]
 		query = `
@@ -177,7 +184,7 @@ func (s *TelemetryService) History(ctx context.Context, tenantID string, deviceP
 			WHERE device_pk = $1 AND metric = $2
 			  AND bucket > now() - $3::interval
 			ORDER BY bucket`
-		args = []interface{}{devicePk, metric, window}
+		args = []any{devicePk, metric, window}
 	case "90d":
 		query = `
 			SELECT bucket, avg_val, min_val, max_val
@@ -185,7 +192,7 @@ func (s *TelemetryService) History(ctx context.Context, tenantID string, deviceP
 			WHERE device_pk = $1 AND metric = $2
 			  AND bucket > now() - interval '90 days'
 			ORDER BY bucket`
-		args = []interface{}{devicePk, metric}
+		args = []any{devicePk, metric}
 	default:
 		return nil, ErrInvalidRange
 	}
@@ -219,7 +226,7 @@ func (s *TelemetryService) RecentTelemetry(ctx context.Context, tenantID string,
 	query := `
 		SELECT id, device_pk, received_at, metric, value_num, value_text, raw
 		FROM device_telemetry WHERE device_pk = $1`
-	args := []interface{}{devicePk}
+	args := []any{devicePk}
 	if metric != "" {
 		args = append(args, metric)
 		query += fmt.Sprintf(" AND metric = $%d", len(args))
@@ -229,19 +236,7 @@ func (s *TelemetryService) RecentTelemetry(ctx context.Context, tenantID string,
 
 	var tel []device_telemetry
 	err := db.WithTenant(ctx, s.pools.App, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var t device_telemetry
-			if err := rows.Scan(&t.ID, &t.DevicePK, &t.ReceivedAt, &t.Metric, &t.ValueNum, &t.ValueText, &t.Raw); err != nil {
-				return err
-			}
-			tel = append(tel, t)
-		}
-		return rows.Err()
+		return queryTelemetry(ctx, tx, query, &tel, args...)
 	})
 	if err != nil {
 		return nil, err

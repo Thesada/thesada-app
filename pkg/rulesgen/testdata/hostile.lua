@@ -59,19 +59,19 @@ local function notify(msg, key)
 end
 
 -- Temperature. Thresholds are Celsius (temp_c), the message shows the
--- configured unit. A probe without a reading arrives as stale.
+-- configured unit. A probe without a reading arrives as stale or without temp_c.
 EventBus.subscribe("temperature", function(data)
   if not data.sensors then return end
-  for _, s in ipairs(data.sensors) do
-    local id = s.address or s.name
-    if s.stale then
+  for n, s in ipairs(data.sensors) do
+    local id = s.address or s.name or ("#" .. n)
+    if s.stale or s.temp_c == nil then
       clear("evil:1" .. ":" .. id)
     else
       do -- rule 1
         local key = "evil:1" .. ":" .. id
         if s.name == "a\"]]\n\\\001b" and s.temp_c >= 1 then
           if sustained(key, 1, 0) and can_alert(key, 60000) then
-            notify(s.name .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. "x\" .. os.exit() .. \"]] --[[\r\t\127", key)
+            notify((s.name or id) .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. "x\" .. os.exit() .. \"]] --[[\r\t\127", key)
           end
         else
           clear(key)

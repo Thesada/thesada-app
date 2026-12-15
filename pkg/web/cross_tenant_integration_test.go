@@ -202,6 +202,7 @@ func wantShown(t *testing.T, rec *httptest.ResponseRecorder, canary string) {
 }
 
 func TestCrossTenant_WebRoutes(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	dev := "/devices/" + f.device.String()
 

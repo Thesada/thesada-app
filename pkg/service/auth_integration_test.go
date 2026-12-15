@@ -34,6 +34,7 @@ func mustCreateUser(t *testing.T, auth *service.AuthService, tenantID, email str
 }
 
 func TestAuthService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 	ctx := context.Background()
@@ -179,7 +180,7 @@ func TestAuthService(t *testing.T) {
 		var mu sync.Mutex
 		wins := 0
 		wg.Add(racers)
-		for i := 0; i < racers; i++ {
+		for range racers {
 			go func() {
 				defer wg.Done()
 				user, cerr := auth.ConsumeMagicLink(token)

@@ -119,7 +119,7 @@ func (s *AuthService) ConvertWaitlistEntry(waitlistID uuid.UUID, targetTenant st
 		if note != nil {
 			displayName = *note
 		}
-		var dn interface{}
+		var dn any
 		if displayName != "" {
 			dn = displayName
 		}

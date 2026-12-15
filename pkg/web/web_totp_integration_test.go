@@ -21,6 +21,7 @@ import (
 // TestTOTPWeb_EnrolledLoginNeedsACodeAndSettingsCanTurnItOff checks the browser TOTP contract.
 // in: t. out: none.
 func TestTOTPWeb_EnrolledLoginNeedsACodeAndSettingsCanTurnItOff(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "totp-web"
@@ -105,7 +106,7 @@ func TestTOTPWeb_EnrolledLoginNeedsACodeAndSettingsCanTurnItOff(t *testing.T) {
 	}
 
 	limited := false
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		rec := postTOTP(t, srv, &http.Cookie{Name: totpPendingCookie, Value: "x"}, "123456", "203.0.113.50:9")
 		if rec.Code == http.StatusTooManyRequests {
 			limited = true
@@ -158,12 +159,12 @@ func postLogin(t *testing.T, srv http.Handler, email, password string) *httptest
 }
 
 // postTOTP submits a code against the pending challenge cookie.
-// in: t, handler, cookie, code, remote addr. out: recorder.
-func postTOTP(t *testing.T, srv http.Handler, pending *http.Cookie, code, remote string) *httptest.ResponseRecorder {
+// in: t, handler, cookie, code, remote addr, extra cookies. out: recorder.
+func postTOTP(t *testing.T, srv http.Handler, pending *http.Cookie, code, remote string, extra ...*http.Cookie) *httptest.ResponseRecorder {
 	t.Helper()
 	tok := csrfCookie(t, srv)
 	form := url.Values{"code": {code}, csrf.FormField: {tok.Value}}
-	return submitForm(srv, "/login/totp", form, []*http.Cookie{tok, pending}, remote)
+	return submitForm(srv, "/login/totp", form, append([]*http.Cookie{tok, pending}, extra...), remote)
 }
 
 // postAuthed submits a settings form with the session and a CSRF token.

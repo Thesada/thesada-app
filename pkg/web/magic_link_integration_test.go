@@ -21,6 +21,7 @@ import (
 )
 
 func TestMagicLinkWeb_GetConsumesNothingPostSignsInOnce(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "ml-web"
@@ -34,7 +35,7 @@ func TestMagicLinkWeb_GetConsumesNothingPostSignsInOnce(t *testing.T) {
 	// A scanner, or the user's first click: a page with a button, no session.
 	var form url.Values
 	var csrfTok *http.Cookie
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login/verify?token="+url.QueryEscape(token), nil))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `action="/login/verify"`) {

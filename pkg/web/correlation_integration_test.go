@@ -23,6 +23,7 @@ import (
 )
 
 func TestUncorrelatedReplies(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

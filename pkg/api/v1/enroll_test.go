@@ -145,7 +145,7 @@ func TestEnrollGateRateLimitsPerIP(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/devices/enroll", nil)
 	r.RemoteAddr = "203.0.113.7:1"
 
-	for i := 0; i < enrollPerIPMax; i++ {
+	for i := range enrollPerIPMax {
 		w := httptest.NewRecorder()
 		// A distinct device id each time, so only the IP limiter can trip.
 		if !s.enrollGate(w, r, "thesada-"+pad(i), enrollTestPubkey) {
@@ -164,7 +164,7 @@ func TestEnrollGateRateLimitsPerEnrollment(t *testing.T) {
 	s := newEnrollTestServer()
 	const dev = "thesada-aabbccddeeff"
 
-	for i := 0; i < enrollPerPairMax; i++ {
+	for i := range enrollPerPairMax {
 		r := httptest.NewRequest(http.MethodPost, "/devices/enroll", nil)
 		r.RemoteAddr = testIP(i)
 		w := httptest.NewRecorder()
@@ -190,7 +190,7 @@ func TestEnrollGateBudgetIsPerEnrollmentNotPerDeviceID(t *testing.T) {
 	const dev = "thesada-aabbccddeeff"
 	attacker := enrollTestPubkeyN(1)
 
-	for i := 0; i < enrollPerPairMax; i++ {
+	for i := range enrollPerPairMax {
 		r := httptest.NewRequest(http.MethodPost, "/devices/enroll/cert", nil)
 		r.RemoteAddr = testIP(i)
 		w := httptest.NewRecorder()
@@ -220,7 +220,7 @@ func TestEnrollAnnounceGateCapsRowsPerDeviceID(t *testing.T) {
 	s := newEnrollTestServer()
 	const dev = "thesada-aabbccddeeff"
 
-	for i := 0; i < enrollPerIDMax; i++ {
+	for i := range enrollPerIDMax {
 		r := httptest.NewRequest(http.MethodPost, "/devices/enroll", nil)
 		r.RemoteAddr = testIP(i)
 		w := httptest.NewRecorder()
@@ -307,7 +307,7 @@ func TestEnrollGateSpendsIPBudgetOnMalformedDeviceID(t *testing.T) {
 	s := newEnrollTestServer()
 	r := httptest.NewRequest(http.MethodPost, "/devices/enroll", nil)
 	r.RemoteAddr = "203.0.113.7:1"
-	for i := 0; i < enrollPerIPMax; i++ {
+	for range enrollPerIPMax {
 		w := httptest.NewRecorder()
 		if s.enrollGate(w, r, "junk", enrollTestPubkey) {
 			t.Fatal("malformed id must never pass")

@@ -25,7 +25,7 @@ type stuckBroker struct {
 }
 
 func (*stuckBroker) IsConnected() bool { return true }
-func (b *stuckBroker) Publish(string, byte, bool, interface{}) mqttlib.Token {
+func (b *stuckBroker) Publish(string, byte, bool, any) mqttlib.Token {
 	return stuckToken{waited: &b.waited}
 }
 

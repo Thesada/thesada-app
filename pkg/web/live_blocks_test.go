@@ -39,7 +39,7 @@ func TestLiveBlocksHearTheSocket(t *testing.T) {
 func TestDeviceLiveBlockCarriesNoScript(t *testing.T) {
 	s := &Server{}
 	s.parseTemplates()
-	data := map[string]interface{}{
+	data := map[string]any{
 		"Device":         sampleDevice(),
 		"NumericMetrics": []string{"temp/boiler"},
 		"BackHref":       "/devices",
@@ -74,7 +74,7 @@ func TestChartCardIDTracksMetricSet(t *testing.T) {
 	s.parseTemplates()
 	render := func(metrics []string) (id, page string) {
 		t.Helper()
-		data := map[string]interface{}{
+		data := map[string]any{
 			"Device": sampleDevice(), "NumericMetrics": metrics, "BackHref": "/devices", "BackLabel": "All devices",
 			"User": &service.User{ID: uuid.New(), TenantID: "acme"}, "CSRFToken": "tok", "CSPNonce": "nonce",
 		}
@@ -128,16 +128,16 @@ func TestLiveBlocksKeyTheirState(t *testing.T) {
 	dev := sampleDevice()
 	cases := []struct {
 		page, block string
-		data        map[string]interface{}
+		data        map[string]any
 		minKeyed    int
 	}{
-		{"device-detail.html", `<div id="device-live">`, map[string]interface{}{
+		{"device-detail.html", `<div id="device-live">`, map[string]any{
 			"Device": dev, "Latest": rows, "Telemetry": rows, "NumericMetrics": []string{"uptime"},
 		}, 7},
-		{"devices.html", `<div id="devices-live">`, map[string]interface{}{
+		{"devices.html", `<div id="devices-live">`, map[string]any{
 			"Devices": []service.Device{dev},
 		}, 1},
-		{"alerts.html", `<div id="alerts-live">`, map[string]interface{}{
+		{"alerts.html", `<div id="alerts-live">`, map[string]any{
 			"Alerts": []service.TenantAlertRow{{DevicePK: dev.ID, DeviceID: dev.DeviceID, Severity: "warn", Message: "m", ReceivedAt: now}},
 		}, 0},
 	}

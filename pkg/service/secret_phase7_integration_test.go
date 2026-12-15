@@ -21,6 +21,7 @@ import (
 const testKEKNew = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8="
 
 func TestSecretRotation(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 
@@ -88,6 +89,7 @@ func TestSecretRotation(t *testing.T) {
 }
 
 func TestSecretBackfill(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 
@@ -165,6 +167,7 @@ func TestSecretBackfill(t *testing.T) {
 // allowlist ScalarSecretFields) must still be re-blanked - migrating zero secrets
 // must not mean leaving plaintext behind.
 func TestSecretBackfillBackstopReblank(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 

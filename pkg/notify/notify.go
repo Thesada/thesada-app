@@ -208,14 +208,14 @@ func (m *Mail) allow(email, ip string) bool {
 }
 
 func (m *Mail) sendTemplate(to, subject, name, link string) error {
-	textBody, htmlBody, err := m.render(name, map[string]interface{}{"Link": link})
+	textBody, htmlBody, err := m.render(name, map[string]any{"Link": link})
 	if err != nil {
 		return err
 	}
 	return m.send.SendMIME(to, subject, textBody, htmlBody)
 }
 
-func (m *Mail) render(name string, data interface{}) (string, string, error) {
+func (m *Mail) render(name string, data any) (string, string, error) {
 	tt, ok := m.emailText[name]
 	if !ok {
 		return "", "", errors.New("email text template not found: " + name)

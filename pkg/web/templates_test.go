@@ -48,7 +48,7 @@ func TestParseTemplates_EveryTemplateFileRegistered(t *testing.T) {
 func TestAdminTenantsDeleteFormCarriesSerialRecovery(t *testing.T) {
 	s := &Server{}
 	s.parseTemplates()
-	data := map[string]interface{}{
+	data := map[string]any{
 		"Rows":      []adminTenantRow{{Tenant: service.Tenant{ID: "gone"}}},
 		"CSRFToken": "tok",
 		"CSPNonce":  "nonce",

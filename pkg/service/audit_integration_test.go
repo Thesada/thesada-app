@@ -20,6 +20,7 @@ import (
 )
 
 func TestAuditService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	audit := env.Services.Audit
 	auth := env.Services.Auth

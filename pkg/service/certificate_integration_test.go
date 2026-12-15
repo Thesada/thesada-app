@@ -18,6 +18,7 @@ import (
 )
 
 func TestCertificateService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	certs := env.Services.Certificates
 	dev := env.Services.Devices

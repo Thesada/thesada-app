@@ -187,8 +187,9 @@ func PubkeyStable(stored, presented string) bool {
 
 // ClaimTokenFrozen reports whether the claim token may still be rotated.
 //
-// Rotation is normal before proof: the device mints a fresh token per portal
-// session. After proof it is fatal. Announce is unauthenticated, device_id is
+// The device sends one seeded claim code and never rotates it. A changed token
+// is accepted before proof only as defence in depth (a reflashed unit, --force).
+// After proof a change is fatal. Announce is unauthenticated, device_id is
 // readable from the soft-AP BSSID and the pubkey is public by construction, so
 // an attacker in radio range could re-announce with a token of their choosing;
 // if verified_at survived that, they could then poll the cert endpoint and be

@@ -238,6 +238,11 @@ func (s *Server) handleDevicePair(w http.ResponseWriter, r *http.Request) {
 	slog.Info("api pair issued",
 		"user", user.Email, "device", device.DeviceID, "tenant", device.TenantID,
 		"cn", cn, "serial", serialHex)
+	// Same shape as the web pair edge (pkg/web logPairStateChange).
+	slog.Info("device.pair.state_change",
+		"from", "unpaired", "to", "paired",
+		"device", device.DeviceID, "tenant", device.TenantID,
+		"user", user.Email, "reason", "pair_issue", "surface", "api")
 
 	writeJSON(w, http.StatusOK, pairResponse{
 		CN:         cn,

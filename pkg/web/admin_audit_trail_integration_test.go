@@ -54,6 +54,7 @@ func lastAudit(t *testing.T, env *servicetest.Env, action string) trailRow {
 }
 
 func TestAdminAuditTrail(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -139,7 +140,7 @@ func TestAdminAuditTrail(t *testing.T) {
 		if err != nil {
 			t.Fatalf("tenant delete answered %q, want the job page", loc)
 		}
-		for i := 0; i < 600; i++ {
+		for range 600 {
 			if e := s.jobs.get(id); e == nil || e.Status != reqStatusPending {
 				break
 			}

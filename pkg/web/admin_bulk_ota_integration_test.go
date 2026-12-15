@@ -20,6 +20,7 @@ import (
 // config_changed_at past the dispatch, and a device with a write running is
 // not sent the command.
 func TestAdminBulkOTA_CountsAsAConfigChange(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -88,6 +89,7 @@ func TestAdminBulkOTA_CountsAsAConfigChange(t *testing.T) {
 // TestAdminBulkOTA_LaterConfigChangeKeepsTheWindow: a config write or config-changing
 // command after a bulk OTA ends its own window, never the OTA's 15 minutes.
 func TestAdminBulkOTA_LaterConfigChangeKeepsTheWindow(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

@@ -56,7 +56,7 @@ func (s *Server) handleAdminDeviceDelete(w http.ResponseWriter, r *http.Request)
 	defer release()
 	device, err := s.services.Devices.GetByIDAny(r.Context(), id)
 	if err != nil {
-		// A real backend error must not masquerade as 404 (AGENTS.md: fail loud).
+		// A real backend error must not masquerade as 404 (fail loud).
 		slog.Error("device lookup failed", "device", id, "err", err)
 		http.Error(w, "device lookup failed", http.StatusInternalServerError)
 		return
@@ -84,6 +84,13 @@ func (s *Server) handleAdminDeviceDelete(w http.ResponseWriter, r *http.Request)
 	if !proceed {
 		return
 	}
+	// The pre-emptive clear flips mqtt.port, so a staged write must not run beside it.
+	claim, claimed := s.claimDeviceWrite(device.ID, clearClaimTTL)
+	if !claimed {
+		http.Redirect(w, r, flashAdminDeviceBusy.on("/admin/devices"), http.StatusFound)
+		return
+	}
+	defer s.releaseDeviceWrite(device.ID, claim)
 
 	// Step 0: walk an online paired device through hands-off recovery
 	// before the cascade revokes broker-side state. Sends three MQTT CLI

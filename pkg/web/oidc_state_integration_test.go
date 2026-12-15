@@ -142,6 +142,7 @@ func hasSession(rec *httptest.ResponseRecorder) bool {
 }
 
 func TestOIDCCallback_OnlyTheStartingBrowserSignsIn(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "oidc-csrf"

@@ -28,6 +28,7 @@ func (m fakeMsg) Retained() bool  { return m.retained }
 func (fakeMsg) Qos() byte         { return 0 }
 
 func TestOnMessage_RetainedManifestCachedLiveAndRetained(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	const tenant = "manifest-live"
 	env.SeedTenant(t, tenant)

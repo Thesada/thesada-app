@@ -55,12 +55,13 @@ Both forms require a second-human review nod and a comment that explains *why*. 
 
 ## Adding a CVE exception
 
-govulncheck doesn't support inline silencing. If a reachable CVE has no upstream fix yet:
+govulncheck has no inline silencing or exclude flag. If a reachable CVE has no upstream fix yet:
 
 1. File an issue tracking the upstream fix.
 2. Add a build-time guard or a runtime mitigation that breaks the reachability path.
 3. Re-run `make sec-vuln`. If govulncheck no longer reports the CVE, you're done.
-4. If it still reports, you need to either pin to a different version or accept the gate failure on the affected branch (and tag the relevant commits with the issue link).
+4. If it still reports because static analysis cannot see the guard (a config check, say), add the id to `scripts/govulncheck-allowlist.txt` with the call path, the guard and a recheck note. `scripts/check-govulncheck.sh` fails on any reachable id not listed there, and on a listed id that is no longer reported, so the line has to go once the fix lands.
+5. Otherwise pin to a different version or accept the gate failure on the affected branch (and tag the relevant commits with the issue link).
 
 Do NOT skip the security workflow with `[skip ci]` or branch protection bypass to push past a vuln. The gate is the point.
 
@@ -178,8 +179,21 @@ silently off.
 secret still in its stored config into the encrypted store, and re-blanks
 the config. Run it once, right after enabling the feature and before
 device configs re-ingest (config ingest blanks `config.json` from then
-on, so a re-ingested config has nothing left to migrate). It does not
-purge plaintext from older `device_file_history` rows.
+on, so a re-ingested config has nothing left to migrate). It reads only
+the current row.
+
+`thesada-app reblank-configs` re-blanks every stored `config.json` row,
+current and history, with the current secret key pattern and the password
+inside a URL value. Run it once after an upgrade that adds a key to the
+pattern or a value shape (URL passwords, the first release after 26.11.6),
+and after `backfill-secrets`. It keeps each row's sha, source and time, needs no
+KEK and is safe to run again. Its done line counts:
+
+| Field | Meaning | Action |
+|---|---|---|
+| `current_reblanked`, `history_reblanked` | rows blanked in place | none |
+| `pending_backfill` | current rows left, they hold a value the store takes | run `backfill-secrets`, then this again |
+| `unparseable` | rows left, object-shaped content that does not parse | the WARN line `config.reblank.unparseable` names each one |
 
 `thesada-app migrate-legacy-wifi` re-keys each device's bare legacy
 `wifi.password` row to `wifi.password:<primary SSID>` of its stored config,

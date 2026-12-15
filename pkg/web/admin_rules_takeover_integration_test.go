@@ -16,6 +16,7 @@ import (
 // slot the tenant editor owns unless the save says takeover. A tenant user,
 // the device owner or a user of another tenant, gets nothing from the route.
 func TestAdminRules_TenantSlotNeedsTakeover(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	ctx := context.Background()
 	path := "/admin/devices/" + f.device.String() + "/rules/workspace"
@@ -68,6 +69,7 @@ func TestAdminRules_TenantSlotNeedsTakeover(t *testing.T) {
 // admin save's source check and its write keeps the slot. The tenant insert is held open
 // until the admin save waits on it, so the race runs the same way every time.
 func TestAdminRules_TenantSaveRacingAnAdminSaveWins(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	ctx := context.Background()
 	path := "/admin/devices/" + f.device.String() + "/rules/workspace"

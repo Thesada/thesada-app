@@ -21,6 +21,7 @@ import (
 )
 
 func TestAdminDeviceDelete_RefusalsKeepTheDevice(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	s := &Server{cfg: env.Cfg, services: env.Services}
 	const tenant = "del-t"

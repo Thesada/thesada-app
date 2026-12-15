@@ -12,6 +12,7 @@ import (
 
 // TestTrendRuleAdd_RefusesBadInput: a bad field is a 400 with readable text and stores nothing.
 func TestTrendRuleAdd_RefusesBadInput(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	good := url.Values{"metric": {"temp.boiler"}, "direction": {"fall"}, "delta": {"5"},
 		"window": {"10"}, "unit": {"min"}, "severity": {"warn"}, "device": {f.device.String()}}
@@ -49,6 +50,7 @@ func TestTrendRuleAdd_RefusesBadInput(t *testing.T) {
 // TestTrendRules_Roles: the Lua rules check. A plain tenant user only views, the device
 // owner changes rules on their device, only a tenant admin adds a tenant-wide rule.
 func TestTrendRules_Roles(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	_, viewer := tenantSession(t, f, "viewer@ct-a.test", false)
 	_, admin := tenantSession(t, f, "admin@ct-a.test", true)
@@ -95,6 +97,7 @@ func TestTrendRules_Roles(t *testing.T) {
 
 // TestTrendRuleAdd_RefusesPastTheTenantCap: the add past the cap is a 400 naming the cap and stores nothing.
 func TestTrendRuleAdd_RefusesPastTheTenantCap(t *testing.T) {
+	t.Parallel()
 	f := seedCrossTenant(t)
 	have := f.count(t, `SELECT count(*) FROM alert_rules WHERE tenant_id = $1`, ctTenantA)
 	f.env.Cfg.QuotaTrendRules = have

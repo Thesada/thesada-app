@@ -254,7 +254,9 @@ func WaitForLive(t *testing.T, probeTopic string,
 	defer cancel()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		_ = publish(probeTopic, []byte("ping"), 0, false) // lost pings just retry
+		// A ping sent before the connect lands can block for the publish
+		// timeout, so pings go out without waiting. Lost pings just retry.
+		go func() { _ = publish(probeTopic, []byte("ping"), 0, false) }()
 		select {
 		case <-probe:
 			return
@@ -387,10 +389,7 @@ func (fd *FakeDevice) ServeChunkedFile(path, content string, chunkSize int) {
 		if offset > len(content) {
 			offset = len(content)
 		}
-		end := offset + chunkSize
-		if end > len(content) {
-			end = len(content)
-		}
+		end := min(offset+chunkSize, len(content))
 		chunk := content[offset:end]
 		length := len(chunk)
 		total := len(content)

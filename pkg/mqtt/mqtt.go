@@ -48,6 +48,12 @@ type Client struct {
 	tapSeq atomic.Uint64
 	taps   map[uint64]*mqttTap
 
+	// One tap on the dynsec response topic parses each reply once and hands
+	// it to the waiter registered under its correlation id (sendDynsec).
+	dynsecOnce    sync.Once
+	dynsecTapErr  error
+	dynsecWaiters sync.Map
+
 	// Per-device retained-topic manifests. Each
 	// device publishes a JSON array at <topic_prefix>/info/retained_topics
 	// listing every topic it owns as retained. Cached here on receipt so

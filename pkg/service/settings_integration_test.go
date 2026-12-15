@@ -15,6 +15,7 @@ import (
 )
 
 func TestSettingsService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	set := env.Services.Settings
 	ctx := context.Background()

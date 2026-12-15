@@ -26,16 +26,19 @@ func (s *Server) handleDeviceList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device list failed", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, "devices.html", map[string]interface{}{
+	s.render(w, r, "devices.html", map[string]any{
 		"Devices":       devices,
 		"AlertsUnheard": s.alertsUnheard(r, tenantID),
 	})
 }
 
 // alertsUnheard is true while the tenant has a paired device and no subscriber.
-// A failed check logs and shows no banner.
+// A live refresh swaps only the list below the banner and skips it. A failure shows no banner.
 // in: request, tenant id. out: bool.
 func (s *Server) alertsUnheard(r *http.Request, tenantID string) bool {
+	if r.Header.Get("HX-Request") == "true" {
+		return false
+	}
 	paired, subs, err := s.services.Alerts.AlertCoverage(r.Context(), tenantID)
 	if err != nil {
 		slog.Error("alerts.coverage_failed", "tenant", tenantID, "err", err)
@@ -130,7 +133,7 @@ func (s *Server) handleDeviceDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.render(w, r, "device-detail.html", map[string]interface{}{
+	s.render(w, r, "device-detail.html", map[string]any{
 		"Device":         device,
 		"Latest":         latest,
 		"Telemetry":      telemetry,
@@ -191,7 +194,7 @@ func (s *Server) handleDeviceChartJSON(w http.ResponseWriter, r *http.Request) {
 		minV = append(minV, p.Min)
 		maxV = append(maxV, p.Max)
 	}
-	resp := map[string]interface{}{
+	resp := map[string]any{
 		"metric": series.Metric,
 		"range":  series.Range,
 		"labels": labels,

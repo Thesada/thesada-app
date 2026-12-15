@@ -17,6 +17,7 @@ import (
 )
 
 func TestAuthWaitlist(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 

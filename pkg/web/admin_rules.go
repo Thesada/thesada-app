@@ -26,7 +26,7 @@ func (s *Server) handleAdminDeviceRules(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	s.render(w, r, "admin-device-rules.html", map[string]interface{}{
+	s.render(w, r, "admin-device-rules.html", map[string]any{
 		"Device":            device,
 		"TopicPrefix":       s.deviceTopicPrefix(device),
 		"CLITimeoutSeconds": int(s.cfg.CLIRequestTimeout.Seconds()),
