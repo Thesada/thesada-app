@@ -133,14 +133,17 @@ func enrollReject(w http.ResponseWriter) {
 	writeJSON(w, http.StatusForbidden, map[string]string{"error": "enrollment refused"})
 }
 
-// enrollGate applies the per-IP and per-enrollment limits. Order is
+// enrollGateWith applies the per-IP and per-enrollment limits against one
+// caller's own budget pair, logging refusals under msg. Order is
 // load-bearing: the IP budget is spent before body fields are validated or
 // used as map keys, and every refusal is the same 403 (docs/invariants.md).
-// in: writer, request, device id, lowercase-hex pubkey. out: true to proceed,
-// false when the caller has already been answered.
-func (s *Server) enrollGate(w http.ResponseWriter, r *http.Request, deviceID, pubkeyHex string) bool {
-	if !s.enroll.byIP.Allow(s.enrollClientIP(r)) {
-		slog.Info("device.enroll.rate_limited", "scope", "ip", "ip", s.enrollClientIP(r))
+// in: writer, request, device id, lowercase-hex pubkey, IP and pair budgets,
+// log message. out: true to proceed, false when the caller has already been
+// answered.
+func (s *Server) enrollGateWith(w http.ResponseWriter, r *http.Request, deviceID, pubkeyHex string,
+	byIP, byPair *ratelimit.Limiter, msg string) bool {
+	if !byIP.Allow(s.enrollClientIP(r)) {
+		slog.Info(msg, "scope", "ip", "ip", s.enrollClientIP(r))
 		enrollReject(w)
 		return false
 	}
@@ -152,12 +155,20 @@ func (s *Server) enrollGate(w http.ResponseWriter, r *http.Request, deviceID, pu
 		enrollReject(w)
 		return false
 	}
-	if !s.enroll.byPair.Allow(enrollPairKey(deviceID, pubkeyHex)) {
-		slog.Info("device.enroll.rate_limited", "scope", "enrollment", "device_id", deviceID)
+	if !byPair.Allow(enrollPairKey(deviceID, pubkeyHex)) {
+		slog.Info(msg, "scope", "enrollment", "device_id", deviceID)
 		enrollReject(w)
 		return false
 	}
 	return true
+}
+
+// enrollGate applies the per-IP and per-enrollment limits to the enrollment
+// budgets. in: writer, request, device id, lowercase-hex pubkey. out: true to
+// proceed, false when the caller has already been answered.
+func (s *Server) enrollGate(w http.ResponseWriter, r *http.Request, deviceID, pubkeyHex string) bool {
+	return s.enrollGateWith(w, r, deviceID, pubkeyHex,
+		s.enroll.byIP, s.enroll.byPair, "device.enroll.rate_limited")
 }
 
 // enrollAnnounceGate is enrollGate plus the per-device_id cap, which announce
@@ -427,25 +438,8 @@ type enrollStatusReq struct {
 // first boot. IP is spent before the body fields become map keys.
 // in: writer, request, device id, lowercase-hex pubkey. out: true to proceed.
 func (s *Server) enrollStatusGate(w http.ResponseWriter, r *http.Request, deviceID, pubkeyHex string) bool {
-	if !s.enroll.statusByIP.Allow(s.enrollClientIP(r)) {
-		slog.Info("device.enroll.status_rate_limited", "scope", "ip", "ip", s.enrollClientIP(r))
-		enrollReject(w)
-		return false
-	}
-	if !pki.ValidDeviceID(deviceID) {
-		enrollReject(w)
-		return false
-	}
-	if _, err := pki.ParseDevicePublicKey(pubkeyHex); err != nil {
-		enrollReject(w)
-		return false
-	}
-	if !s.enroll.statusByPair.Allow(enrollPairKey(deviceID, pubkeyHex)) {
-		slog.Info("device.enroll.status_rate_limited", "scope", "enrollment", "device_id", deviceID)
-		enrollReject(w)
-		return false
-	}
-	return true
+	return s.enrollGateWith(w, r, deviceID, pubkeyHex,
+		s.enroll.statusByIP, s.enroll.statusByPair, "device.enroll.status_rate_limited")
 }
 
 // handleEnrollStatus tells a device whether the cert it holds is still live.

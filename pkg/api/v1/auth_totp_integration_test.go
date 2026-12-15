@@ -98,7 +98,7 @@ func TestAuthTOTP_APILogsChallengeAndRejectsABadSecret(t *testing.T) {
 	}
 
 	limited := false
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		req := httptest.NewRequest(http.MethodPost, "/auth/totp", strings.NewReader(`{"challenge":"nope","code":"123456"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "203.0.113.60:9"

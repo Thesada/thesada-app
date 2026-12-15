@@ -17,6 +17,7 @@ import (
 )
 
 func TestCLITopicSplit_OneResponsePerRequest(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		mode mqtttest.CLIResponseMode
@@ -74,6 +75,7 @@ func TestCLITopicSplit_OneResponsePerRequest(t *testing.T) {
 // it were the second's reply. The visible damage is a device error read as the
 // previous command's success.
 func TestCLITopicSplit_DuplicateDoesNotLeakIntoNextRequest(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)
@@ -120,6 +122,7 @@ func TestCLITopicSplit_DuplicateDoesNotLeakIntoNextRequest(t *testing.T) {
 // A paged response with duplicates is where a naive append would corrupt the
 // output: every page arrives twice.
 func TestCLITopicSplit_PagedDuringDualPublish(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	c := startBrokerClient(t, env, broker)

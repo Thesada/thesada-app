@@ -145,7 +145,7 @@ func (s *Server) handleAdminJob(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, e.Response.Target, http.StatusFound)
 		return
 	}
-	data := map[string]interface{}{"Running": e != nil}
+	data := map[string]any{"Running": e != nil}
 	if e != nil {
 		data["Done"], data["Total"] = e.Done, e.Total
 	}

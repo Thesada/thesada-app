@@ -196,8 +196,9 @@ func (s *EnrollmentService) Announce(ctx context.Context, deviceID, pubkeyHex, c
 		if !PubkeyStable(existing.PubkeyHex, pubkeyHex) {
 			return ErrEnrollKeyChange
 		}
-		// Rotation is normal before proof - the device mints a fresh token per
-		// portal session. After proof the stored hash stands, and the refusal
+		// The device sends one seeded claim code and never rotates it. A changed
+		// token is accepted before proof only as defence in depth (a reflashed
+		// unit, --force). After proof the stored hash stands, and the refusal
 		// is silent: answering differently would tell an unauthenticated
 		// caller that this device_id is real and already verified.
 		ownsCode := ClaimTokenAccepts(s.claimKey(), claimToken, existing.ClaimTokenHash)

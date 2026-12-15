@@ -34,6 +34,7 @@ import (
 //	unknown-device 404, and a 200 issue whose payload carries the expected CN
 //	and non-empty cert / key / CA PEM.
 func TestDevicePairHandler(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 
 	// Real CA: the read/alert suites pass nil because their routes never reach

@@ -18,6 +18,7 @@ import (
 )
 
 func TestDeviceFilesService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	df := env.Services.DeviceFiles
 	dev := env.Services.Devices

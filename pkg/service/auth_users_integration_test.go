@@ -19,6 +19,7 @@ import (
 )
 
 func TestAuthUsers(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	auth := env.Services.Auth
 

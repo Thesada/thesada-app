@@ -23,6 +23,7 @@ import (
 	"thesada.app/app/pkg/config"
 	"thesada.app/app/pkg/db"
 	"thesada.app/app/pkg/mailer"
+	"thesada.app/app/pkg/service"
 )
 
 // alertEmailHTML is the auto-escaped MIME/HTML body for alert notifications.
@@ -371,13 +372,7 @@ func (n *Notifier) retryBase() time.Duration {
 // next attempt out by days.
 // in: base delay, completed attempts (>=1). out: delay until the next attempt.
 func retryBackoff(base time.Duration, attempts int) time.Duration {
-	shift := attempts - 1
-	if shift > 6 {
-		shift = 6
-	}
-	if shift < 0 {
-		shift = 0
-	}
+	shift := max(min(attempts-1, 6), 0)
 	return base << shift
 }
 
@@ -415,7 +410,7 @@ func (n *Notifier) recordOutcome(ctx context.Context, tenantID string, alertID i
 		    delivery_attempts = $6,
 		    next_attempt_at = CASE WHEN $7::timestamptz IS NULL THEN next_attempt_at ELSE $7 END
 		WHERE id = $1`
-	var nextArg interface{}
+	var nextArg any
 	if !next.IsZero() {
 		nextArg = next
 	}
@@ -466,7 +461,7 @@ func (n *Notifier) loadRecipients(ctx context.Context, tx pgx.Tx, alertID int64)
 	const query = `
 		SELECT DISTINCT ON (c.id)
 		       s.id::text, s.user_id::text, c.kind,
-		       CASE WHEN c.follows_account THEN u.email::text ELSE c.target END
+		       ` + service.ChannelTargetSQL + `
 		FROM device_alerts a
 		JOIN alert_subscriptions s
 		  ON (s.device_pk = a.device_pk OR s.device_pk IS NULL)

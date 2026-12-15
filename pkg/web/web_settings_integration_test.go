@@ -17,6 +17,7 @@ import (
 // A failed profile save redirects with an error, not "saved". A settings list
 // that fails to load shows a warning instead of an empty section.
 func TestSettings_FailuresAreShown(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	ctx := context.Background()

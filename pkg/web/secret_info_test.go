@@ -80,7 +80,7 @@ func TestParseSecretInfo(t *testing.T) {
 func TestDeviceSecretsPageLabelsConfigOrNone(t *testing.T) {
 	s := &Server{}
 	s.parseTemplates()
-	data := map[string]interface{}{
+	data := map[string]any{
 		"Device":         &service.Device{DeviceID: "d1"},
 		"Fields":         []secretFieldStatus{{Field: "web.password", DevState: "config"}},
 		"DeviceReported": true,

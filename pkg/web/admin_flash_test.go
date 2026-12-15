@@ -78,7 +78,7 @@ func TestAdminUserEditRendersFlash(t *testing.T) {
 	s.parseTemplates()
 	for _, f := range []adminFlashCode{flashUserResetSent, flashUserResetSMTP} {
 		ok, bad := adminFlash(url.Values{f.key: {f.code}})
-		data := map[string]interface{}{
+		data := map[string]any{
 			"Tenant":   service.Tenant{ID: "t"},
 			"EditUser": &service.User{Email: "a@example.com"},
 			"Flash":    ok,

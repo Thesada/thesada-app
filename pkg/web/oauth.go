@@ -116,7 +116,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	if slug == "" || code == "" || state == "" {
 		if errParam := r.URL.Query().Get("error"); errParam != "" {
-			s.render(w, r, "login.html", map[string]interface{}{
+			s.render(w, r, "login.html", map[string]any{
 				"Error": "Sign-in cancelled by identity provider (" + errParam + ").",
 			})
 			return
@@ -128,7 +128,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	// A state this browser did not start is a login CSRF, so it never reaches LookupState.
 	if !oidcStateMatches(r, state) {
 		slog.Warn("oidc state not bound to this browser", "slug", slug)
-		s.render(w, r, "login.html", map[string]interface{}{
+		s.render(w, r, "login.html", map[string]any{
 			"Error": "Sign-in link expired, try again.",
 		})
 		return
@@ -141,7 +141,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	pending, err := s.services.OAuth.LookupState(ctx, state)
 	if err != nil {
 		slog.Warn("oidc state unknown", "slug", slug, "err", err)
-		s.render(w, r, "login.html", map[string]interface{}{
+		s.render(w, r, "login.html", map[string]any{
 			"Error": "Sign-in link expired, try again.",
 		})
 		return
@@ -162,7 +162,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	claims, err := p.Exchange(ctx, code, pending)
 	if err != nil {
 		slog.Error("oidc exchange failed", "slug", slug, "err", err)
-		s.render(w, r, "login.html", map[string]interface{}{
+		s.render(w, r, "login.html", map[string]any{
 			"Error": "Sign-in with " + p.Row.DisplayName + " failed.",
 		})
 		return
@@ -207,7 +207,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			if err := s.services.OAuth.LinkIdentity(ctx, u.ID, p.Row.ID, claims.Subject, claims.Email); err != nil {
 				slog.Error("oauth.identity.link_failed",
 					"user_id", u.ID, "tenant", u.TenantID, "provider", p.Row.Slug, "trigger", "email_match", "err", err)
-				s.render(w, r, "login.html", map[string]interface{}{
+				s.render(w, r, "login.html", map[string]any{
 					"Error": "Could not link this " + p.Row.DisplayName + " identity to your account. Try again, or ask an admin.",
 				})
 				return
@@ -224,7 +224,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// No local account, no auto-provision (deferred to follow-up).
-	s.render(w, r, "login.html", map[string]interface{}{
+	s.render(w, r, "login.html", map[string]any{
 		"Error": "No Thesada account matches this " + p.Row.DisplayName + " identity. Sign in locally, then link it from settings.",
 	})
 }

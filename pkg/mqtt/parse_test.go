@@ -17,13 +17,13 @@ func TestParseSensorPayload(t *testing.T) {
 		wantText string
 		wantOK   bool
 	}{
-		{"bare int", "42", floatp(42), "", true},
-		{"bare float", "3.14", floatp(3.14), "", true},
-		{"bare negative", "-12.5", floatp(-12.5), "", true},
+		{"bare int", "42", new(float64(42)), "", true},
+		{"bare float", "3.14", new(3.14), "", true},
+		{"bare negative", "-12.5", new(-12.5), "", true},
 		{"bare json string", `"Discharging"`, nil, "Discharging", true},
-		{"object with value", `{"value":42.0,"text":"foo"}`, floatp(42), "foo", true},
+		{"object with value", `{"value":42.0,"text":"foo"}`, new(float64(42)), "foo", true},
 		{"object with text only", `{"text":"On"}`, nil, "On", true},
-		{"object with value only", `{"value":7}`, floatp(7), "", true},
+		{"object with value only", `{"value":7}`, new(float64(7)), "", true},
 		{"unquoted legacy text", "Discharging", nil, "Discharging", true},
 		{"unquoted On", "On", nil, "On", true},
 		{"empty", "", nil, "", false},
@@ -219,7 +219,6 @@ func TestCompileMQTTMatcherValidation(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			matcher, err := compileMQTTMatcher(tc.pattern)
 			if tc.wantErr {
@@ -244,8 +243,6 @@ func TestCompileMQTTMatcherValidation(t *testing.T) {
 		})
 	}
 }
-
-func floatp(v float64) *float64 { return &v }
 func floatEq(a, b *float64) bool {
 	if a == nil && b == nil {
 		return true
@@ -255,7 +252,7 @@ func floatEq(a, b *float64) bool {
 	}
 	return *a == *b
 }
-func deref(p *float64) interface{} {
+func deref(p *float64) any {
 	if p == nil {
 		return nil
 	}

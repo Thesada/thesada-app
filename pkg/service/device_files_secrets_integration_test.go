@@ -20,6 +20,7 @@ import (
 )
 
 func TestUpsertFromDevice(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 

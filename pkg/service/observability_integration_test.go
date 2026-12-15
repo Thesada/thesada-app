@@ -18,6 +18,7 @@ import (
 )
 
 func TestObservabilityService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	svc := env.Services.Observability
 	certs := env.Services.Certificates

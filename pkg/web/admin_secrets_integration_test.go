@@ -19,6 +19,7 @@ import (
 )
 
 func TestAdminDeviceSecretsSet_Integration(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t) // harness runs feature-ON (DeviceConfigKEK set)
 	s := &Server{services: env.Services, cfg: env.Cfg}
 	ctx := context.Background()

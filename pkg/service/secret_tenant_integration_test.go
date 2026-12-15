@@ -20,6 +20,7 @@ import (
 )
 
 func TestTenantSecretDefaults(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	dev := env.Services.Devices
 	ctx := context.Background()

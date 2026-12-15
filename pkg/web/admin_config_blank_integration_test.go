@@ -26,6 +26,7 @@ func serveSecretInfo(fd *mqtttest.FakeDevice, lines ...string) {
 }
 
 func TestBlankSecretGuard_Scalars(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -102,6 +103,7 @@ func TestBlankSecretGuard_Scalars(t *testing.T) {
 // With the KEK unset an open network has nothing to store, so it passes. A network the device
 // holds a password for in NVS is still refused.
 func TestBlankSecretGuard_StoreOff(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

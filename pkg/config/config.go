@@ -24,6 +24,10 @@ type Config struct {
 	// deployment still works.
 	DatabaseURLAdmin string
 
+	// DatabaseURLMigrate is the schema owner `migrate` runs as. Defaults to
+	// DatabaseURL so a single-role deployment still works.
+	DatabaseURLMigrate string
+
 	MQTTBrokerURL string // e.g. tls://mqtt.thesada.app:8883
 	MQTTUsername  string
 	// Shared credential a device falls back to when it has no client cert.
@@ -136,6 +140,7 @@ func Load() (*Config, error) {
 		HTTPAddr:                envOr("THESADA_HTTP_ADDR", ":8080"),
 		DatabaseURL:             os.Getenv("THESADA_DATABASE_URL"),
 		DatabaseURLAdmin:        envOr("THESADA_DATABASE_URL_ADMIN", os.Getenv("THESADA_DATABASE_URL")),
+		DatabaseURLMigrate:      envOr("THESADA_DATABASE_URL_MIGRATE", os.Getenv("THESADA_DATABASE_URL")),
 		MQTTBrokerURL:           os.Getenv("THESADA_MQTT_URL"),
 		MQTTUsername:            os.Getenv("THESADA_MQTT_USER"),
 		MQTTDeviceFallbackUser:  envOr("THESADA_MQTT_DEVICE_FALLBACK_USER", "mqtt"),
@@ -242,6 +247,27 @@ func (c *Config) validate() error {
 			return fmt.Errorf("THESADA_COOKIE_SECRET is %d bytes, want >= %d; rotate it or set THESADA_ALLOW_WEAK_SECRET=1 to override", l, minCookieSecretLen)
 		}
 		slog.Warn("config.weak_cookie_secret", "len", l, "want_min", minCookieSecretLen, "override", "THESADA_ALLOW_WEAK_SECRET")
+	}
+	return validateMQTTScheme(c.MQTTBrokerURL)
+}
+
+// mqttSchemes are the paho schemes that dial raw TCP or TLS. ws and wss are
+// refused: they run gorilla/websocket client framing (GO-2026-6278, withdrawn).
+var mqttSchemes = map[string]bool{"tcp": true, "mqtt": true, "tls": true, "ssl": true, "mqtts": true}
+
+// validateMQTTScheme refuses a broker URL whose scheme is not raw TCP or TLS.
+// in: THESADA_MQTT_URL value. out: nil when empty, scheme-less (paho reads tcp) or allowed.
+func validateMQTTScheme(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.Contains(raw, "://") {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("THESADA_MQTT_URL: %w", err)
+	}
+	if !mqttSchemes[u.Scheme] {
+		return fmt.Errorf("THESADA_MQTT_URL scheme %q is not supported, use tcp://, mqtt://, tls://, ssl:// or mqtts://", u.Scheme)
 	}
 	return nil
 }
@@ -357,14 +383,18 @@ func (c *Config) DeviceBrokerHost() string {
 }
 
 // webAuthnParties resolves the passkey RP ID and allowed origins. Unset values
-// come from the base URL, so one public host needs no extra config.
+// come from the base URL, so one public host needs no extra config. Every
+// origin's host must equal the RP ID or end in "." plus the RP ID. An IPv6 base
+// host with no RP ID set gives an empty RP ID, so passkeys stay off and the boot goes on.
 // in: base URL, RP ID override, comma-separated origins override. out: RP ID, origins, error.
 func webAuthnParties(baseURL, rpID, origins string) (string, []string, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return "", nil, fmt.Errorf("THESADA_BASE_URL: %q is not an absolute URL", baseURL)
 	}
-	if rpID = strings.TrimSpace(rpID); rpID == "" {
+	rpID = strings.TrimSpace(rpID)
+	set := rpID != ""
+	if !set {
 		rpID = u.Hostname()
 	}
 	var list []string
@@ -384,6 +414,23 @@ func webAuthnParties(baseURL, rpID, origins string) (string, []string, error) {
 	}
 	if len(list) == 0 {
 		list = []string{u.Scheme + "://" + u.Host}
+	}
+	// A browser refuses every ceremony for an RP ID that is not the origin's
+	// host or a parent domain of it, so such a config stops the boot here.
+	rpID = strings.ToLower(rpID)
+	if !set && strings.Contains(rpID, ":") {
+		slog.Warn("config.webauthn_ip_host", "base_url", baseURL,
+			"hint", "passkeys stay off on an IPv6 host, set THESADA_WEBAUTHN_RP_ID to a host name to use them")
+		return "", list, nil
+	}
+	if strings.ContainsAny(rpID, "/:") {
+		return "", nil, fmt.Errorf("THESADA_WEBAUTHN_RP_ID: %q must be a bare host name, no scheme or port", rpID)
+	}
+	for _, o := range list {
+		ou, _ := url.Parse(o)
+		if h := strings.ToLower(ou.Hostname()); h != rpID && !strings.HasSuffix(h, "."+rpID) {
+			return "", nil, fmt.Errorf("THESADA_WEBAUTHN_RP_ID: %q is not the host of origin %q or a parent domain of it", rpID, o)
+		}
 	}
 	return rpID, list, nil
 }

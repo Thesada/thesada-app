@@ -28,8 +28,10 @@ const (
 )
 
 // requestEntry is one in-flight or completed request. Response is set on
-// done, ErrorMsg on timeout or error, Done and Total while it runs.
+// done, ErrorMsg on timeout or error, Done and Total while it runs. Owner is
+// the object the request belongs to, uuid.Nil when the caller does not scope it.
 type requestEntry[T any] struct {
+	Owner      uuid.UUID
 	Status     requestStatus
 	Response   T
 	ErrorMsg   string
@@ -71,9 +73,16 @@ func newCLIRequestStore(entryTTL time.Duration, stop <-chan struct{}) *cliReques
 // enqueue stores a fresh pending entry and returns its uuid.
 // in: receiver. out: new request id.
 func (s *requestStore[T]) enqueue() uuid.UUID {
+	return s.enqueueFor(uuid.Nil)
+}
+
+// enqueueFor is enqueue with the owner kept in the entry, so it is pruned with it.
+// in: receiver, owner id. out: new request id.
+func (s *requestStore[T]) enqueueFor(owner uuid.UUID) uuid.UUID {
 	id := uuid.New()
 	s.mu.Lock()
 	s.entries[id] = &requestEntry[T]{
+		Owner:     owner,
 		Status:    reqStatusPending,
 		CreatedAt: time.Now(),
 	}

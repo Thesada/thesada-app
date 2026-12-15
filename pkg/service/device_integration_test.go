@@ -43,6 +43,7 @@ func mustUpsert(t *testing.T, dev *service.DeviceService, tenantID, deviceID, na
 }
 
 func TestDeviceService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	dev := env.Services.Devices
 	ctx := context.Background()

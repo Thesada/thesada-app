@@ -20,7 +20,7 @@ type answerBroker struct {
 }
 
 func (*answerBroker) IsConnected() bool { return true }
-func (b *answerBroker) Publish(topic string, _ byte, _ bool, p interface{}) mqttlib.Token {
+func (b *answerBroker) Publish(topic string, _ byte, _ bool, p any) mqttlib.Token {
 	if b.answer != nil {
 		b.answer(topic, p.([]byte))
 	}

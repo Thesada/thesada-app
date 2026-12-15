@@ -31,7 +31,7 @@ func TestSecondFactorOffer(t *testing.T) {
 // With no factor left, the page says to sign in again even when a retry error came along.
 func TestSecondFactorPage_NoFactorMessageWins(t *testing.T) {
 	_, _, msg := secondFactorOffer(false, false, true, false)
-	retry := map[string]interface{}{"Error": "Too many attempts. Wait a few minutes and try again."}
+	retry := map[string]any{"Error": "Too many attempts. Wait a few minutes and try again."}
 	if got := secondFactorPage(false, false, msg, retry)["Error"]; got != msg {
 		t.Fatalf("Error = %q, want %q", got, msg)
 	}

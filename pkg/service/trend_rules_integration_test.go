@@ -51,6 +51,7 @@ func trendDevice(t *testing.T, env *servicetest.Env, tenant, id string) uuid.UUI
 // TestTrendRules_FireOnceSuppressClearRefire walks one rule through its states
 // and checks the slow fall and the other tenant stay quiet.
 func TestTrendRules_FireOnceSuppressClearRefire(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	alerts := env.Services.Alerts
@@ -117,6 +118,7 @@ func TestTrendRules_FireOnceSuppressClearRefire(t *testing.T) {
 
 // TestTrendRules_TenantIsolation checks CRUD stays inside the tenant.
 func TestTrendRules_TenantIsolation(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	alerts := env.Services.Alerts
@@ -173,6 +175,12 @@ func (c *countTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.Tr
 
 func (c *countTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+func (c *countTracer) reset() {
+	c.mu.Lock()
+	c.sqls = nil
+	c.mu.Unlock()
+}
+
 // work returns the statements other than transaction and tenant setup.
 func (c *countTracer) work() []string {
 	c.mu.Lock()
@@ -190,6 +198,7 @@ func (c *countTracer) work() []string {
 
 // TestTrendRules_OneQueryPerReading pins the per-reading cost when nothing changes.
 func TestTrendRules_OneQueryPerReading(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	env.SeedTenant(t, "trend-q")
@@ -209,6 +218,10 @@ func TestTrendRules_OneQueryPerReading(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svcs.Alerts.EvaluateTrends(ctx, "trend-q", dev, "temp.a", 20); err != nil {
+		t.Fatal(err)
+	}
+	tr.reset()
 	for _, v := range []float64{21, 22, 19} {
 		if _, err := svcs.Alerts.EvaluateTrends(ctx, "trend-q", dev, "temp.a", v); err != nil {
 			t.Fatal(err)
@@ -217,7 +230,111 @@ func TestTrendRules_OneQueryPerReading(t *testing.T) {
 	if _, err := svcs.Alerts.EvaluateTrends(ctx, "trend-q", dev, "temp.none", 1); err != nil {
 		t.Fatal(err)
 	}
-	if got := tr.work(); len(got) != 4 {
-		t.Fatalf("4 readings sent %d statements, want 4:\n%s", len(got), strings.Join(got, "\n---\n"))
+	if got := tr.work(); len(got) != 3 {
+		t.Fatalf("3 watched readings and 1 unwatched sent %d statements, want 3:\n%s", len(got), strings.Join(got, "\n---\n"))
+	}
+}
+
+// TestTrendRules_UnwatchedReadingSendsNothing: a reading no enabled rule of its tenant
+// watches costs no statement once the tenant's rule metrics are loaded, and every rule
+// change through the service is seen on the next reading.
+func TestTrendRules_UnwatchedReadingSendsNothing(t *testing.T) {
+	t.Parallel()
+	env := servicetest.Start(t)
+	ctx := context.Background()
+	const tenant = "trend-skip"
+	env.SeedTenant(t, tenant)
+	dev := trendDevice(t, env, tenant, "thesada-trend-skip")
+	tr := &countTracer{}
+	traced := servicetest.OpenAsTraced(t, env.BaseURL, "thesada_app", tr)
+	svcs, err := service.New(env.Cfg, db.Pools{App: traced, Admin: env.Pools.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alerts := svcs.Alerts
+	sent := func(metric string) int {
+		t.Helper()
+		tr.reset()
+		if _, err := alerts.EvaluateTrends(ctx, tenant, dev, metric, 20); err != nil {
+			t.Fatal(err)
+		}
+		return len(tr.work())
+	}
+	want := func(step, metric string, n int) {
+		t.Helper()
+		if got := sent(metric); got != n {
+			t.Fatalf("%s: %s sent %d statements, want %d:\n%s", step, metric, got, n, strings.Join(tr.work(), "\n---\n"))
+		}
+	}
+
+	want("no rule, first reading loads", "temp.a", 1)
+	for range 3 {
+		want("no rule, cached", "temp.a", 0)
+	}
+
+	id, err := alerts.CreateTrendRule(ctx, tenant, service.TrendRule{
+		Metric: "temp.a", Direction: "either", Delta: 5, WindowS: 600, Severity: "warn",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("rule added, reload and check", "temp.a", 2)
+	want("rule added, check", "temp.a", 1)
+	want("rule added, other metric", "temp.b", 0)
+
+	if err := alerts.SetTrendRuleEnabled(ctx, tenant, id, false); err != nil {
+		t.Fatal(err)
+	}
+	want("rule off, reload", "temp.a", 1)
+	want("rule off, cached", "temp.a", 0)
+	if err := alerts.SetTrendRuleEnabled(ctx, tenant, id, true); err != nil {
+		t.Fatal(err)
+	}
+	want("rule on again, reload and check", "temp.a", 2)
+
+	if err := alerts.DeleteTrendRule(ctx, tenant, id); err != nil {
+		t.Fatal(err)
+	}
+	want("rule deleted, reload", "temp.a", 1)
+	want("rule deleted, cached", "temp.a", 0)
+
+	// Another tenant's rule on the same metric does not make this one's reading cost.
+	env.SeedTenant(t, "trend-skip-b")
+	if _, err := alerts.CreateTrendRule(ctx, "trend-skip-b", service.TrendRule{
+		Metric: "temp.a", Direction: "either", Delta: 5, WindowS: 600, Severity: "warn",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want("other tenant's rule", "temp.a", 0)
+}
+
+// TestTrendRules_RuleWrittenElsewhereIsSeenAfterTheTTL: a rule stored outside the service
+// (a second instance, an operator) is evaluated once the cached entry ages out.
+func TestTrendRules_RuleWrittenElsewhereIsSeenAfterTheTTL(t *testing.T) {
+	env := servicetest.Start(t)
+	ctx := context.Background()
+	const tenant = "trend-ttl"
+	env.SeedTenant(t, tenant)
+	dev := trendDevice(t, env, tenant, "thesada-trend-ttl")
+	now := time.Now()
+	restore := service.SetTrendClock(func() time.Time { return now })
+	t.Cleanup(restore)
+	alerts := env.Services.Alerts
+
+	if ids, err := alerts.EvaluateTrends(ctx, tenant, dev, "temp.boiler", 50); err != nil || len(ids) != 0 {
+		t.Fatalf("no rule: ids=%v err=%v", ids, err)
+	}
+	if _, err := env.Super.Exec(ctx, `
+		INSERT INTO alert_rules (tenant_id, kind, metric, direction, delta, window_s, severity)
+		VALUES ($1, 'trend', 'temp.boiler', 'fall', 5, 600, 'warn')`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	seedReading(t, env, dev, "temp.boiler", 60, 12*time.Minute)
+	if ids, _ := alerts.EvaluateTrends(ctx, tenant, dev, "temp.boiler", 50); len(ids) != 0 {
+		t.Fatalf("inside the TTL the cached entry still says no rule, raised %v", ids)
+	}
+	now = now.Add(service.TrendMetricsTTL)
+	if ids, err := alerts.EvaluateTrends(ctx, tenant, dev, "temp.boiler", 50); err != nil || len(ids) != 1 {
+		t.Fatalf("after the TTL: ids=%v err=%v, want one alert", ids, err)
 	}
 }

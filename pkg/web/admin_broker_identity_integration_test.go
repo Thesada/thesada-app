@@ -139,6 +139,7 @@ func assertNoIdentity(t *testing.T, f biFixture) {
 
 // Delete in the new tenant removes the identity issued in the old one.
 func TestBrokerIdentity_DeleteAfterReassignRemovesTheIssuedIdentity(t *testing.T) {
+	t.Parallel()
 	f := startBrokerIdentity(t)
 	verdict, brokerClean := f.s.cascadeDeleteOne(context.Background(), "bulk delete", "op@example.com",
 		f.device, recoveryVerdict{usable: true}, true)
@@ -150,6 +151,7 @@ func TestBrokerIdentity_DeleteAfterReassignRemovesTheIssuedIdentity(t *testing.T
 
 // A revoke keeps the row, so the record is cleared with the identity.
 func TestBrokerIdentity_RevokeAfterReassignRemovesTheIssuedIdentity(t *testing.T) {
+	t.Parallel()
 	f := startBrokerIdentity(t)
 	if !f.s.teardownDeviceDynsec(context.Background(), f.device, "admin_revoke") {
 		t.Fatal("teardown reported a live client")
@@ -163,6 +165,7 @@ func TestBrokerIdentity_RevokeAfterReassignRemovesTheIssuedIdentity(t *testing.T
 
 // A lookup that fails deletes nothing and reports the client as possibly live.
 func TestBrokerIdentity_FailedLookupFailsTheTeardown(t *testing.T) {
+	t.Parallel()
 	f := startBrokerIdentity(t)
 	broken := servicetest.OpenAs(t, f.env.BaseURL, "thesada_app_admin")
 	broken.Close()
@@ -182,6 +185,7 @@ func TestBrokerIdentity_FailedLookupFailsTheTeardown(t *testing.T) {
 // A re-issue whose broker write fails keeps the old identity recorded, so a
 // later teardown still deletes it.
 func TestBrokerIdentity_FailedReissueKeepsTheOldIdentity(t *testing.T) {
+	t.Parallel()
 	f := startBrokerIdentity(t)
 	offline := &Server{cfg: f.s.cfg, services: f.env.Services, mqtt: &mqtt.Client{}, jobs: newRequestStore[jobResult](time.Minute, t.Context().Done())}
 	if _, err := offline.provisionDeviceDynsec(context.Background(), biTo, biDevID,
@@ -196,6 +200,7 @@ func TestBrokerIdentity_FailedReissueKeepsTheOldIdentity(t *testing.T) {
 
 // Re-pairing in the new tenant issues there and removes the old identity.
 func TestBrokerIdentity_ReprovisionUnderTheNewTenantRemovesTheOld(t *testing.T) {
+	t.Parallel()
 	f := startBrokerIdentity(t)
 	if step, err := f.s.provisionDeviceDynsec(context.Background(), biTo, biDevID,
 		service.DeviceTopicPrefix("thesada", biTo, biDevID), service.DeviceCertCN(biTo, biDevID)); err != nil {
@@ -215,6 +220,7 @@ func TestBrokerIdentity_ReprovisionUnderTheNewTenantRemovesTheOld(t *testing.T) 
 // A second row in the old tenant cannot be provisioned onto the unit's
 // identity, and its teardown leaves the unit's client alone.
 func TestBrokerIdentity_PhantomRowGetsNoIdentity(t *testing.T) {
+	t.Parallel()
 	f := startBrokerIdentity(t)
 	ctx := context.Background()
 	phantomPk, err := f.env.Services.Devices.Upsert(biFrom, biDevID, "", "", "", "")

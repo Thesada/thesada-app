@@ -24,9 +24,6 @@ func feed(t *testing.T, msgs ...CLIResponse) chan []byte {
 	return ch
 }
 
-func intp(i int) *int    { return &i }
-func boolp(b bool) *bool { return &b }
-
 func TestAwaitPagedCLIResponse(t *testing.T) {
 	t.Run("single page no pagination fields (pre-1.4.6 firmware)", func(t *testing.T) {
 		ch := feed(t, CLIResponse{Cmd: "version", OK: true, Output: []string{"v1.4.5"}})
@@ -43,7 +40,7 @@ func TestAwaitPagedCLIResponse(t *testing.T) {
 	})
 
 	t.Run("single page with page:0 more:false", func(t *testing.T) {
-		ch := feed(t, CLIResponse{Cmd: "help", OK: true, Page: intp(0), More: boolp(false), Output: []string{"a", "b"}})
+		ch := feed(t, CLIResponse{Cmd: "help", OK: true, Page: new(0), More: new(false), Output: []string{"a", "b"}})
 		resp, err := awaitPagedCLIResponse(context.Background(), ch)
 		if err != nil {
 			t.Fatalf("err: %v", err)
@@ -55,9 +52,9 @@ func TestAwaitPagedCLIResponse(t *testing.T) {
 
 	t.Run("multi page in order", func(t *testing.T) {
 		ch := feed(t,
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(0), More: boolp(true), Output: []string{"a", "b"}},
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(1), More: boolp(true), Output: []string{"c"}},
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(2), More: boolp(false), Output: []string{"d", "e"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(0), More: new(true), Output: []string{"a", "b"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(1), More: new(true), Output: []string{"c"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(2), More: new(false), Output: []string{"d", "e"}},
 		)
 		resp, err := awaitPagedCLIResponse(context.Background(), ch)
 		if err != nil {
@@ -79,9 +76,9 @@ func TestAwaitPagedCLIResponse(t *testing.T) {
 
 	t.Run("multi page out of order (final arrives before middle)", func(t *testing.T) {
 		ch := feed(t,
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(0), More: boolp(true), Output: []string{"a"}},
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(2), More: boolp(false), Output: []string{"c"}},
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(1), More: boolp(true), Output: []string{"b"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(0), More: new(true), Output: []string{"a"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(2), More: new(false), Output: []string{"c"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(1), More: new(true), Output: []string{"b"}},
 		)
 		resp, err := awaitPagedCLIResponse(context.Background(), ch)
 		if err != nil {
@@ -97,8 +94,8 @@ func TestAwaitPagedCLIResponse(t *testing.T) {
 
 	t.Run("times out when a page never arrives", func(t *testing.T) {
 		ch := feed(t,
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(0), More: boolp(true), Output: []string{"a"}},
-			CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(2), More: boolp(false), Output: []string{"c"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(0), More: new(true), Output: []string{"a"}},
+			CLIResponse{Cmd: "fs.ls", OK: true, Page: new(2), More: new(false), Output: []string{"c"}},
 		)
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
@@ -112,16 +109,16 @@ func TestAwaitPagedCLIResponse(t *testing.T) {
 // A paged reply is correlated only when every page carries the same req_id.
 func TestAwaitPagedCLIResponse_MixedReqIDsClearTheID(t *testing.T) {
 	ch := feed(t,
-		CLIResponse{Cmd: "fs.ls", ReqID: "a", OK: true, Page: intp(0), More: boolp(true), Output: []string{"x"}},
-		CLIResponse{Cmd: "fs.ls", OK: true, Page: intp(1), More: boolp(false), Output: []string{"y"}},
+		CLIResponse{Cmd: "fs.ls", ReqID: "a", OK: true, Page: new(0), More: new(true), Output: []string{"x"}},
+		CLIResponse{Cmd: "fs.ls", OK: true, Page: new(1), More: new(false), Output: []string{"y"}},
 	)
 	resp, err := awaitPagedCLIResponse(context.Background(), ch)
 	if err != nil || resp.ReqID != "" {
 		t.Fatalf("resp = %+v, %v, want the req_id cleared", resp, err)
 	}
 	ch = feed(t,
-		CLIResponse{Cmd: "fs.ls", ReqID: "a", OK: true, Page: intp(0), More: boolp(true), Output: []string{"x"}},
-		CLIResponse{Cmd: "fs.ls", ReqID: "a", OK: true, Page: intp(1), More: boolp(false), Output: []string{"y"}},
+		CLIResponse{Cmd: "fs.ls", ReqID: "a", OK: true, Page: new(0), More: new(true), Output: []string{"x"}},
+		CLIResponse{Cmd: "fs.ls", ReqID: "a", OK: true, Page: new(1), More: new(false), Output: []string{"y"}},
 	)
 	if resp, err := awaitPagedCLIResponse(context.Background(), ch); err != nil || resp.ReqID != "a" {
 		t.Fatalf("resp = %+v, %v, want req_id a kept", resp, err)

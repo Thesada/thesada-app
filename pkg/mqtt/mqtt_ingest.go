@@ -89,7 +89,7 @@ func (c *Client) handleStatus(tenant, device, topicPrefix string, payload []byte
 		return
 	}
 
-	var status map[string]interface{}
+	var status map[string]any
 	if err := json.Unmarshal(payload, &status); err != nil {
 		slog.Error("status parse failed", "tenant", tenant, "device", device, "err", err)
 		return
@@ -127,7 +127,7 @@ var errAlertSeverity = errors.New("bad or missing severity")
 // parseAlert reads the device alert contract: JSON with severity info, warn or crit.
 // in: raw payload. out: severity, code, message, or a decode error or errAlertSeverity.
 func parseAlert(payload []byte) (severity, code, message string, err error) {
-	var alert map[string]interface{}
+	var alert map[string]any
 	if err := json.Unmarshal(payload, &alert); err != nil {
 		return "", "", "", err
 	}
@@ -303,11 +303,16 @@ func (c *Client) handleSensor(tenant, device, metric string, payload []byte, ret
 	}
 }
 
+// trendEvalTimeout bounds one reading's trend check, so a stalled database cannot pile up handlers.
+var trendEvalTimeout = 5 * time.Second
+
 // evaluateTrends runs the trend rules for one numeric reading and dispatches
 // what it raised, like handleAlert does for a device alert.
 // in: tenant, device id, device pk, metric, value. out: none (logs on error).
 func (c *Client) evaluateTrends(tenant, device string, devicePk uuid.UUID, metric string, value float64) {
-	ids, err := c.services.Alerts.EvaluateTrends(context.Background(), tenant, devicePk, metric, value)
+	ctx, cancel := context.WithTimeout(context.Background(), trendEvalTimeout)
+	defer cancel()
+	ids, err := c.services.Alerts.EvaluateTrends(ctx, tenant, devicePk, metric, value)
 	if err != nil {
 		slog.Error("trend evaluate failed", "tenant", tenant, "device", device, "metric", metric, "err", err)
 		return
@@ -333,7 +338,7 @@ func (c *Client) evaluateTrends(tenant, device string, devicePk uuid.UUID, metri
 // status path cannot populate.
 // in: tenant id, device id, JSON payload, retained flag. out: none.
 func (c *Client) handleInfo(tenant, device, topicPrefix string, payload []byte, retained bool) {
-	var info map[string]interface{}
+	var info map[string]any
 	if err := json.Unmarshal(payload, &info); err != nil {
 		slog.Error("info parse failed", "tenant", tenant, "device", device, "err", err)
 		return
@@ -432,7 +437,7 @@ func parseSensorPayload(payload []byte) (*float64, string, bool) {
 	if err := json.Unmarshal(payload, &str); err == nil {
 		return nil, str, true
 	}
-	var obj map[string]interface{}
+	var obj map[string]any
 	if err := json.Unmarshal(payload, &obj); err == nil {
 		var val *float64
 		if v, ok := obj["value"].(float64); ok {

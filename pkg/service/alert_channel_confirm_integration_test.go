@@ -15,6 +15,7 @@ import (
 )
 
 func TestChannelConfirm(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	al := env.Services.Alerts
 	ctx := context.Background()
@@ -224,6 +225,7 @@ func TestChannelConfirm(t *testing.T) {
 // An edit that read the old target before a concurrent edit committed must not keep
 // that edit's confirmation. The test holds the row itself, so the interleaving is forced.
 func TestChannelUpdate_ConcurrentEditKeepsNoConfirmation(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	al := env.Services.Alerts
 	ctx := context.Background()

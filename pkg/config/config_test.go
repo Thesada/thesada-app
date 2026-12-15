@@ -199,6 +199,15 @@ func TestWebAuthnParties(t *testing.T) {
 		{"origin with path", "https://thesada.app", "", "https://thesada.app/login", "", nil, true},
 		{"empty entry", "https://thesada.app", "", "https://a.example.org,,", "", nil, true},
 		{"relative base", "thesada.app", "", "", "", nil, true},
+		{"rp id is a parent domain", "https://app.thesada.app", "thesada.app", "", "thesada.app", []string{"https://app.thesada.app"}, false},
+		{"rp id with a scheme", "https://thesada.app", "https://thesada.app", "", "", nil, true},
+		{"rp id with a port", "https://thesada.app", "thesada.app:443", "", "", nil, true},
+		{"rp id is another host", "https://thesada.app", "example.org", "", "", nil, true},
+		{"rp id is a child of the origin", "https://thesada.app", "app.thesada.app", "", "", nil, true},
+		{"rp id only a suffix in text", "https://notthesada.app", "thesada.app", "", "", nil, true},
+		{"one origin outside the rp id", "https://thesada.app", "thesada.app", "https://thesada.app,https://evil.test", "", nil, true},
+		{"ipv6 base boots with passkeys off", "http://[::1]:8080", "", "", "", []string{"http://[::1]:8080"}, false},
+		{"ipv6 rp id set by hand", "http://[::1]:8080", "::1", "", "", nil, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -213,5 +222,67 @@ func TestWebAuthnParties(t *testing.T) {
 				t.Fatalf("got %q %v, want %q %v", rp, origins, c.wantRP, c.wantOrigins)
 			}
 		})
+	}
+}
+
+// TestLoad_MQTTURLScheme pins the broker URL to raw TCP or TLS transports.
+// A ws:// or wss:// URL would route paho through gorilla/websocket client
+// framing (GO-2026-6278, withdrawn). The refusal stays until decided otherwise.
+func TestLoad_MQTTURLScheme(t *testing.T) {
+	cases := []struct {
+		url     string
+		wantErr bool
+	}{
+		{"", false},
+		{"tcp://mosquitto:1883", false},
+		{"mqtt://mosquitto:1883", false},
+		{"tls://mqtt.example.com:8883", false},
+		{"ssl://mqtt.example.com:8883", false},
+		{"mqtts://mqtt.example.com:8883", false},
+		{"TLS://mqtt.example.com:8883", false},
+		{"mosquitto:1883", false},
+		{"ws://mosquitto:9001", true},
+		{"wss://mqtt.example.com:443/mqtt", true},
+		{"WSS://mqtt.example.com:443", true},
+		{"unix:///run/mosquitto.sock", true},
+		{"http://mqtt.example.com", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.url, func(t *testing.T) {
+			t.Setenv("THESADA_DATABASE_URL", "postgres://x")
+			t.Setenv("THESADA_COOKIE_SECRET", strings.Repeat("k", minCookieSecretLen))
+			t.Setenv("THESADA_MQTT_URL", tc.url)
+			_, err := Load()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Load() = nil, want an error for %q", tc.url)
+				}
+				if !strings.Contains(err.Error(), "THESADA_MQTT_URL") {
+					t.Errorf("error %q does not name THESADA_MQTT_URL", err.Error())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestLoad_MigrateURLDefaultsToTheAppURL(t *testing.T) {
+	t.Setenv("THESADA_DATABASE_URL", "postgres://app")
+	t.Setenv("THESADA_COOKIE_SECRET", strings.Repeat("k", minCookieSecretLen))
+	for _, tc := range []struct{ set, want string }{
+		{"", "postgres://app"},
+		{"postgres://migrate", "postgres://migrate"},
+	} {
+		t.Setenv("THESADA_DATABASE_URL_MIGRATE", tc.set)
+		c, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if c.DatabaseURLMigrate != tc.want {
+			t.Errorf("THESADA_DATABASE_URL_MIGRATE=%q: DatabaseURLMigrate = %q, want %q", tc.set, c.DatabaseURLMigrate, tc.want)
+		}
 	}
 }

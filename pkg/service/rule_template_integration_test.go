@@ -14,6 +14,7 @@ import (
 // TestRuleTemplate_TenantCannotReadAnotherTenantsName checks RLS on the template table.
 // in: t. out: none.
 func TestRuleTemplate_TenantCannotReadAnotherTenantsName(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	env.SeedTenant(t, "tmpl-a")

@@ -243,7 +243,7 @@ func (s *AuthService) ListUsersByTenant(tenantID string) ([]User, error) {
 // CreateUser inserts a new user (no password; set via reset-link flow).
 // in: tenant_id, email, display_name (may be ""), is_admin. out: *User, error.
 func (s *AuthService) CreateUser(tenantID, email, displayName string, isAdmin bool) (*User, error) {
-	var dn interface{}
+	var dn any
 	if displayName != "" {
 		dn = displayName
 	}
@@ -317,7 +317,7 @@ func (s *AuthService) GetUserByIDAny(userID uuid.UUID) (*User, error) {
 // UpdateDisplayName updates a user's display name (self-service).
 // in: tenant_id, user_id, display_name. out: error.
 func (s *AuthService) UpdateDisplayName(tenantID string, userID uuid.UUID, displayName string) error {
-	var dn interface{}
+	var dn any
 	if displayName != "" {
 		dn = displayName
 	}
@@ -331,7 +331,7 @@ func (s *AuthService) UpdateDisplayName(tenantID string, userID uuid.UUID, displ
 // UpdateUser updates a user's display name and admin flag.
 // in: tenant_id, user_id, display_name, is_admin. out: error.
 func (s *AuthService) UpdateUser(tenantID string, userID uuid.UUID, displayName string, isAdmin bool) error {
-	var dn interface{}
+	var dn any
 	if displayName != "" {
 		dn = displayName
 	}

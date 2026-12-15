@@ -62,8 +62,8 @@ func setKey(names []string) string {
 // show "percent" instead of "battery/percent".
 // in: full metric string. out: leaf segment for display.
 func metricLeaf(metric string) string {
-	if i := strings.Index(metric, "/"); i >= 0 {
-		return metric[i+1:]
+	if _, after, ok := strings.Cut(metric, "/"); ok {
+		return after
 	}
 	return metric
 }
@@ -84,8 +84,8 @@ func groupLatestByPrefix(latest any) []MetricGroup {
 		row := rv.Index(i).Interface()
 		metric := reflect.ValueOf(row).FieldByName("Metric").String()
 		prefix := ""
-		if j := strings.Index(metric, "/"); j >= 0 {
-			prefix = metric[:j]
+		if before, _, ok := strings.Cut(metric, "/"); ok {
+			prefix = before
 		}
 		buckets[prefix] = append(buckets[prefix], row)
 	}
@@ -231,10 +231,7 @@ func freshnessState(at *time.Time, now time.Time) (string, string) {
 	if at == nil || at.IsZero() {
 		return "unknown", "bg-slate-100 text-slate-600"
 	}
-	age := now.Sub(*at)
-	if age < 0 {
-		age = 0
-	}
+	age := max(now.Sub(*at), 0)
 	switch {
 	case age <= freshnessLive:
 		return "live", "bg-emerald-100 text-emerald-800"
@@ -273,10 +270,7 @@ func uptimeLive(secs *int64, at *time.Time) string {
 		return "-"
 	}
 	elapsed := int64(time.Since(*at).Seconds())
-	total := *secs + elapsed
-	if total < 0 {
-		total = 0
-	}
+	total := max(*secs+elapsed, 0)
 	d := total / 86400
 	h := (total % 86400) / 3600
 	m := (total % 3600) / 60
@@ -325,9 +319,6 @@ func sortUptime(secs *int64, at *time.Time) string {
 	if secs == nil || at == nil {
 		return ""
 	}
-	total := *secs + int64(time.Since(*at).Seconds())
-	if total < 0 {
-		total = 0
-	}
+	total := max(*secs+int64(time.Since(*at).Seconds()), 0)
 	return strconv.FormatInt(total, 10)
 }

@@ -78,6 +78,7 @@ func serveMaskedCat(fd *mqtttest.FakeDevice, d *deviceFS, view func(string) stri
 }
 
 func TestMaskedConfigWrite(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)
@@ -157,6 +158,7 @@ func TestMaskedConfigWrite(t *testing.T) {
 
 // Load from device on masked firmware: no marker reaches the editor or the store.
 func TestMaskedConfigLoad(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	broker := mqtttest.StartMosquitto(t)
 	s := startWebBrokerServer(t, env, broker)

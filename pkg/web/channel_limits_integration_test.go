@@ -18,6 +18,7 @@ import (
 // duplicate target answer 400 with a message, and the toggle reads both
 // checkbox spellings.
 func TestSettingsChannels_LimitsDuplicatesAndToggle(t *testing.T) {
+	t.Parallel()
 	c := startConfirmWeb(t)
 	uid, session := c.session(t, "chan-web", "owner@chan.test")
 	ctx := context.Background()

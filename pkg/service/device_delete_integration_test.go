@@ -29,6 +29,7 @@ import (
 //	wrong-tenant delete leaves the row intact, that an empty tenant returns
 //	ErrNoTenant, and that deleting an unknown id is a no-op.
 func TestDeviceDelete(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	dev := env.Services.Devices
 	alerts := env.Services.Alerts

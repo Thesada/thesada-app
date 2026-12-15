@@ -287,6 +287,7 @@ func (s *Server) finishAPILogin(w http.ResponseWriter, r *http.Request, u *servi
 // handleAuthLogout revokes the bearer token and/or session cookie; idempotent, safe unauthenticated.
 // in: writer, POST /auth/logout. out: 200 {"status":"ok"}.
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	u := authmw.CurrentUser(r)
 	if tok := authmw.BearerToken(r); tok != "" {
 		if err := s.services.ApiTokens.RevokeToken(tok); err != nil {
 			slog.Warn("api logout: token revoke failed", "err", err)
@@ -297,6 +298,11 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("api logout: session revoke failed", "err", err)
 		}
 		authmw.ClearSessionCookie(w, httpsec.RequestIsSecure(r, s.cfg.TrustedProxies))
+	}
+	if u != nil {
+		slog.Info("auth.session.state_change",
+			"from", "authenticated", "to", "anonymous",
+			"user_id", u.ID, "tenant", u.TenantID, "surface", "api")
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

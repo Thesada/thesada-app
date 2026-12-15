@@ -2,7 +2,7 @@
 
 // Real-Postgres contracts for the OIDC auth-request state store. Start
 // persists a single-use, expiring, PKCE-bound request row; LookupState
-// consumes it exactly once. No mocked DB (AGENTS.md) - these run under the
+// consumes it exactly once. No mocked DB - these run under the
 // integration tag against a testcontainers TimescaleDB, on the same admin
 // (BYPASSRLS) pool the service layer uses.
 //
@@ -80,6 +80,7 @@ func loadProvider(t *testing.T, idpURL string, pid uuid.UUID) *oauth.Provider {
 }
 
 func TestOAuthState_StartPersistsAndLookupConsumes(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	idp := discoveryIDP(t)
 	ctx := context.Background()
@@ -129,6 +130,7 @@ func TestOAuthState_StartPersistsAndLookupConsumes(t *testing.T) {
 }
 
 func TestOAuthState_StartRejectsUnsafeReturnTo(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	idp := discoveryIDP(t)
 	ctx := context.Background()
@@ -152,6 +154,7 @@ func TestOAuthState_StartRejectsUnsafeReturnTo(t *testing.T) {
 }
 
 func TestOAuthState_LookupUnknownAndExpired(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ctx := context.Background()
 	pid := seedProvider(t, env, "oauth-state-c", "https://idp.invalid/")

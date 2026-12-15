@@ -4,7 +4,7 @@ package oauth
 // lane: LoadProvider discovery, every Exchange branch, and the pure helpers,
 // all against an httptest OIDC provider (fakeIDP) that mints RS256 id_tokens.
 // The DB-backed Start / LookupState paths use a real Postgres and live in
-// oauth_integration_test.go (no mocked DB - AGENTS.md).
+// oauth_integration_test.go (no mocked DB).
 //
 // What must stay true is asserted directly; the inputs that must fail (bad
 // nonce, wrong aud/iss/key, missing id_token/subject, open-redirect
@@ -285,6 +285,25 @@ func TestExchange_FallsBackToUserinfoForEmail(t *testing.T) {
 	}
 	if c.Email != "fallback@example.com" {
 		t.Errorf("Email = %q, want userinfo fallback lowercased", c.Email)
+	}
+}
+
+// OIDC Core 5.3.2: userinfo is used only when its sub equals the id_token sub.
+func TestExchange_UserinfoSubjectMustMatch(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"other sub":   {"sub": "user-sub-456", "email": "other@example.com"},
+		"missing sub": {"email": "other@example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			idp := newFakeIDP(t)
+			claims := idp.baseClaims("n")
+			delete(claims, "email")
+			idp.userinfoBody = body
+			c, err := exchangeHelper(t, idp, claims, "n")
+			if err == nil || !strings.Contains(err.Error(), "userinfo subject") {
+				t.Fatalf("Exchange = %+v, %v, want a userinfo subject error", c, err)
+			}
+		})
 	}
 }
 

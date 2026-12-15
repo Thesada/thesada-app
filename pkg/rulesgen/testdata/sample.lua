@@ -59,12 +59,12 @@ local function notify(msg, key)
 end
 
 -- Temperature. Thresholds are Celsius (temp_c), the message shows the
--- configured unit. A probe without a reading arrives as stale.
+-- configured unit. A probe without a reading arrives as stale or without temp_c.
 EventBus.subscribe("temperature", function(data)
   if not data.sensors then return end
-  for _, s in ipairs(data.sensors) do
-    local id = s.address or s.name
-    if s.stale then
+  for n, s in ipairs(data.sensors) do
+    local id = s.address or s.name or ("#" .. n)
+    if s.stale or s.temp_c == nil then
       clear("freeze:1" .. ":" .. id)
       clear("overheat:2" .. ":" .. id)
     else
@@ -72,7 +72,7 @@ EventBus.subscribe("temperature", function(data)
         local key = "freeze:1" .. ":" .. id
         if s.name == "Outdoor" and s.temp_c <= 2 then
           if sustained(key, 5, 300000) and can_alert(key, 900000) then
-            notify(s.name .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. "Freeze risk", key)
+            notify((s.name or id) .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. "Freeze risk", key)
           end
         else
           clear(key)
@@ -82,7 +82,7 @@ EventBus.subscribe("temperature", function(data)
         local key = "overheat:2" .. ":" .. id
         if s.temp_c >= 85 then
           if sustained(key, 3, 0) and can_alert(key, 1800000) then
-            notify(s.name .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. "Overheat", key)
+            notify((s.name or id) .. ": " .. (s.temp or s.temp_c) .. unit .. " - " .. "Overheat", key)
           end
         else
           clear(key)
@@ -95,12 +95,13 @@ end)
 -- Current channels.
 EventBus.subscribe("current", function(data)
   if not data.channels then return end
-  for _, ch in ipairs(data.channels) do
+  for n, ch in ipairs(data.channels) do
+    local id = ch.name or ("#" .. n)
     do -- rule 3
-      local key = "pump:3" .. ":" .. ch.name
-      if ch.name == "pump" and ch.current_a <= 0.5 then
+      local key = "pump:3" .. ":" .. id
+      if ch.current_a ~= nil and ch.name == "pump" and ch.current_a <= 0.5 then
         if sustained(key, 5, 0) and can_alert(key, 3600000) then
-          notify(ch.name .. ": " .. ch.current_a .. "A - " .. "Pump not running", key)
+          notify(id .. ": " .. ch.current_a .. "A - " .. "Pump not running", key)
         end
       else
         clear(key)

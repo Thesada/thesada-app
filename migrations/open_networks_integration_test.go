@@ -21,7 +21,7 @@ func TestMigration0048_MovesEmptyWifiRows(t *testing.T) {
 	ctx := context.Background()
 	super, baseURL := servicetest.StartPostgres(t)
 	servicetest.BootstrapProdRoles(t, super)
-	migrator := servicetest.OpenAs(t, baseURL, "thesada_app")
+	migrator := servicetest.OpenAs(t, baseURL, servicetest.MigrateRole)
 	if err := migrations.Apply(ctx, migrator); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}

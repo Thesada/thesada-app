@@ -1,7 +1,7 @@
 //go:build integration
 
 // TenantService integration tests. Create/Get/List,
-// slug validation, the in-memory slug cache (Refresh / ExistsBySlug), member
+// slug validation, the in-memory slug cache (Refresh / ExistsBySlug), usage
 // counts, and delete with protected-slug guards.
 //
 //	go test -tags integration -run TestTenantService ./pkg/service/...
@@ -19,6 +19,7 @@ import (
 )
 
 func TestTenantService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	ten := env.Services.Tenants
 
@@ -107,20 +108,45 @@ func TestTenantService(t *testing.T) {
 		}
 	})
 
-	t.Run("CountMembers", func(t *testing.T) {
-		if _, err := ten.Create("tencount", ""); err != nil {
-			t.Fatalf("Create: %v", err)
+	t.Run("UsageAny", func(t *testing.T) {
+		ctx := context.Background()
+		for _, slug := range []string{"tencount", "tencount-b", "tencount-empty"} {
+			if _, err := ten.Create(slug, ""); err != nil {
+				t.Fatalf("Create %s: %v", slug, err)
+			}
 		}
 		mustCreateUser(t, env.Services.Auth, "tencount", "m1@count.test")
 		mustCreateUser(t, env.Services.Auth, "tencount", "m2@count.test")
-		mustUpsert(t, env.Services.Devices, "tencount", "cdev", "", "", "", "")
-
-		users, devices, err := ten.CountMembers("tencount")
-		if err != nil {
-			t.Fatalf("CountMembers: %v", err)
+		mustCreateUser(t, env.Services.Auth, "tencount-b", "m3@count.test")
+		pk := mustUpsert(t, env.Services.Devices, "tencount", "cdev", "", "", "", "")
+		mustUpsert(t, env.Services.Devices, "tencount-b", "cdev-b1", "", "", "", "")
+		mustUpsert(t, env.Services.Devices, "tencount-b", "cdev-b2", "", "", "", "")
+		// One alert inside the last day, one older that does not count.
+		if _, err := env.Super.Exec(ctx, `
+			INSERT INTO device_alerts (device_pk, severity, code, message, received_at)
+			VALUES ($1, 'warn', 'a.new', 'new', now() - interval '1 hour'),
+			       ($1, 'warn', 'a.old', 'old', now() - interval '25 hours')`, pk); err != nil {
+			t.Fatal(err)
 		}
-		if users != 2 || devices != 1 {
-			t.Errorf("CountMembers = %d users %d devices, want 2/1", users, devices)
+
+		usage, err := ten.UsageAny(ctx)
+		if err != nil {
+			t.Fatalf("UsageAny: %v", err)
+		}
+		want := map[string]service.TenantUsage{
+			"tencount":       {Users: 2, Devices: 1, RecentAlerts: 1},
+			"tencount-b":     {Users: 1, Devices: 2},
+			"tencount-empty": {},
+		}
+		for slug, w := range want {
+			got, ok := usage[slug]
+			if !ok {
+				t.Errorf("UsageAny has no row for %s", slug)
+				continue
+			}
+			if got != w {
+				t.Errorf("UsageAny[%s] = %+v, want %+v", slug, got, w)
+			}
 		}
 	})
 

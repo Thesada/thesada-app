@@ -22,6 +22,7 @@ func capRule(metric string, dev *uuid.UUID) service.TrendRule {
 // TestTrendRules_TenantCap: rules up to the cap land, the next one is refused with the cap in
 // the text, a disabled rule still counts, a delete frees a slot and another tenant is unaffected.
 func TestTrendRules_TenantCap(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	env.Cfg.QuotaTrendRules = 3
 	ctx := context.Background()
@@ -76,6 +77,7 @@ func TestTrendRules_TenantCap(t *testing.T) {
 // TestTrendRules_OverCapKeepsWorking: a tenant already above the cap keeps every rule listed,
 // evaluated and switchable, it only cannot add one.
 func TestTrendRules_OverCapKeepsWorking(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	env.Cfg.QuotaTrendRules = 2
 	ctx := context.Background()

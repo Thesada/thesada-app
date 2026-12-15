@@ -63,6 +63,7 @@ const (
 	UserToggleAdmin       Action = "user.toggle_admin"
 	UserDelete            Action = "user.delete"
 	UserSendReset         Action = "user.send_reset"
+	UserClearSecondFactor Action = "user.clear_second_factor"
 	RulesWorkspaceSave    Action = "rules.workspace_save"
 	RuleTemplateSave      Action = "rule_template.save"
 	RuleTemplateDelete    Action = "rule_template.delete"
@@ -111,6 +112,7 @@ var superAdminActions = map[Action]bool{
 	UserToggleAdmin:         true,
 	UserDelete:              true,
 	UserSendReset:           true,
+	UserClearSecondFactor:   true,
 	RulesWorkspaceSave:      true,
 	RuleTemplateSave:        true,
 	RuleTemplateDelete:      true,

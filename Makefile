@@ -7,11 +7,15 @@ GO ?= go
 TAILWIND ?= ./tools/tailwindcss
 TAILWIND_VERSION ?= v4.2.2
 NODE_VERSION ?= v24.22.1
+# The firmware's Lua (ESP-Arduino-Lua), so the rules-script test runs what the boards run.
+LUA_VERSION ?= 5.3.6
+LUA_SHA256 ?= fc5fd69bb8736323f026672b1b7235da613d7177e72558893a0bdcd320466d60
 BIN := bin/thesada-app
 
-# A node-cli download wins over a system node. The harness gets the path
+# node-cli and lua-cli builds win over the system ones. The harness gets the path
 # itself, since a PATH entry breaks when the checkout path holds a colon.
 export THESADA_NODE := $(CURDIR)/tools/node/bin/node
+export THESADA_LUA := $(CURDIR)/tools/lua/bin/lua
 
 # Detect host OS/arch for the tailwind standalone CLI download URL.
 # The release asset is named macos, not darwin.
@@ -23,6 +27,8 @@ NODE_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 NODE_URL := https://nodejs.org/dist/$(NODE_VERSION)/node-$(NODE_VERSION)-$(NODE_OS)-$(TAILWIND_ARCH).tar.gz
 # nodejs.org ships glibc builds only, a musl host (Alpine) keeps its system node.
 NODE_MUSL := $(shell ldd --version 2>&1 | grep -qi musl && echo 1)
+LUA_URL := https://www.lua.org/ftp/lua-$(LUA_VERSION).tar.gz
+SHA256SUM := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo shasum -a 256)
 
 # Security scanner versions. Pinned so a transient upstream change cannot
 # fail a CI run silently (e.g. gosec moved a default rule, govulncheck
@@ -53,7 +59,7 @@ help: ## Show this help
 ##@ Setup
 
 .PHONY: setup
-setup: tailwind-cli node-cli ## Modules plus the pinned Tailwind CLI and Node, enough for a clean clone to build and test
+setup: tailwind-cli node-cli lua-cli ## Modules plus the pinned Tailwind CLI, Node and Lua, enough for a clean clone to build and test
 	$(GO) mod download
 
 .PHONY: tailwind-cli
@@ -76,18 +82,46 @@ node-cli: ## Download the pinned Node into tools/node for the inline-script test
 		rm -rf tools/node && mv tools/node.tmp tools/node; \
 	fi
 
+.PHONY: lua-cli
+lua-cli: ## Build the pinned Lua into tools/lua for the rules-script test when it is missing or another version (needs a C compiler)
+	@if [ "$$(tools/lua/bin/lua -v 2>/dev/null | awk '{ print $$2 }')" != "$(LUA_VERSION)" ]; then \
+		echo "building lua $(LUA_VERSION) from $(LUA_URL)"; \
+		rm -rf tools/lua.tmp && mkdir -p tools/lua.tmp/src tools/lua.tmp/bin && \
+		curl -fsSL -o tools/lua.tmp/lua.tar.gz $(LUA_URL) && \
+		echo "$(LUA_SHA256)  tools/lua.tmp/lua.tar.gz" | $(SHA256SUM) -c - && \
+		tar -xzf tools/lua.tmp/lua.tar.gz --strip-components=1 -C tools/lua.tmp/src && \
+		$(MAKE) -s -C tools/lua.tmp/src posix && \
+		mv tools/lua.tmp/src/src/lua tools/lua.tmp/bin/lua && \
+		rm -rf tools/lua.tmp/src tools/lua.tmp/lua.tar.gz && \
+		rm -rf tools/lua && mv tools/lua.tmp tools/lua; \
+	fi
+
 .PHONY: tidy
 tidy: ## Refresh go.sum and prune unused modules
 	$(GO) mod tidy
 
+TOOL_BIN = $(or $(shell $(GO) env GOBIN),$(shell $(GO) env GOPATH)/bin)
+
+# Skip a tool whose pinned version is installed, else build it beside the
+# target and rename it in, so parallel installs never share a half-written file.
+define go-tool
+	@bin="$(TOOL_BIN)/$(notdir $(1))"; \
+	if $(GO) version -m "$$bin" 2>/dev/null | awk '$$1 == "mod" && $$3 == "$(2)" { f = 1 } END { exit !f }'; then \
+		echo "$(notdir $(1)) $(2) already installed"; \
+	else \
+		mkdir -p "$(TOOL_BIN)" && tmp="$$(mktemp -d "$(TOOL_BIN)/.install.XXXXXX")" && \
+		{ GOBIN="$$tmp" $(GO) install $(1)@$(2) && mv -f "$$tmp/$(notdir $(1))" "$$bin"; rc=$$?; rm -rf "$$tmp"; exit $$rc; }; \
+	fi
+endef
+
 .PHONY: lint-tools
-lint-tools: ## Install the pinned golangci-lint into GOPATH/bin
-	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
+lint-tools: ## Install the pinned golangci-lint into GOBIN (or GOPATH/bin) unless it is there
+	$(call go-tool,github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_VERSION))
 
 .PHONY: sec-tools
-sec-tools: ## Install the pinned govulncheck and gosec into GOPATH/bin
-	$(GO) install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
-	$(GO) install github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION)
+sec-tools: ## Install the pinned govulncheck and gosec into GOBIN (or GOPATH/bin) unless they are there
+	$(call go-tool,golang.org/x/vuln/cmd/govulncheck,$(GOVULNCHECK_VERSION))
+	$(call go-tool,github.com/securego/gosec/v2/cmd/gosec,$(GOSEC_VERSION))
 
 ##@ Build
 
@@ -119,17 +153,22 @@ test: ## Unit tests, no database
 pin-check: ## Compose pin is not behind the newest tag and equals THESADA_RELEASE_TAG when set (the release workflow gate)
 	$(GO) test -count=1 -run '^TestComposePinIsNotBehindNewestTag$$' ./deploy/
 
+# One integration run gives both the pass/fail and the profile the coverage gate reads.
+INTEGRATION_PROFILE ?= coverage-integration.out
+# Parallel tests per package. Each one holds its own database clone and brokers.
+INTEGRATION_PARALLEL ?= 8
+
 .PHONY: test-integration
-test-integration: ## DB-backed tests via testcontainers (needs Docker, 1200s timeout)
-	$(GO) test -tags integration -timeout 1200s ./...
+test-integration: ## DB-backed tests via testcontainers, writes the coverage profile (needs Docker, 1200s timeout)
+	$(GO) test -tags integration -parallel $(INTEGRATION_PARALLEL) -timeout 1200s -covermode=set -coverprofile=$(INTEGRATION_PROFILE) ./...
 
 .PHONY: cover
 cover: ## Coverage of the security packages on the integration lane (needs Docker)
 	$(GO) test -tags integration -cover -timeout 300s ./pkg/csrf/... ./pkg/oauth/... ./pkg/pki/... ./pkg/authmw/...
 
 .PHONY: coverage
-coverage: ## 80% floor on the security packages, the CI gate (needs Docker)
-	bash scripts/check-coverage.sh
+coverage: test-integration ## 80% floor on the security packages off the integration profile, the CI gate (needs Docker)
+	PROFILE=$(INTEGRATION_PROFILE) bash scripts/check-coverage.sh
 
 ##@ Lint
 
@@ -146,8 +185,8 @@ pools: ## Forbid new pools.App callers outside the pkg/db contract
 	bash scripts/check-pools-app.sh
 
 .PHONY: sec-vuln
-sec-vuln: ## Reachability scan against the Go vulnerability database
-	govulncheck ./...
+sec-vuln: ## Reachability scan, fails on any advisory not in scripts/govulncheck-allowlist.txt
+	bash scripts/check-govulncheck.sh
 
 .PHONY: sec-full
 sec-full: ## Full gosec report; findings do not fail the run
@@ -174,5 +213,3 @@ ci: lint pools test test-integration coverage sec ## Local CI: lint, pools guard
 .PHONY: clean
 clean: ## Remove the binary and the generated CSS
 	rm -rf bin pkg/web/static/css/app.css
-
--include .forgejo/publish.mk

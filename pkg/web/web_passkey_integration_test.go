@@ -38,6 +38,7 @@ func postPasskeyJSON(t *testing.T, srv http.Handler, path string, body []byte, c
 // TestPasskeyWeb_EnrollFromSettingsThenSignIn checks the browser contract end to end.
 // in: t. out: none.
 func TestPasskeyWeb_EnrollFromSettingsThenSignIn(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	srv := New(env.Cfg, env.Services, nil, nil, nil, nil)
 	const tenant = "pk-web"

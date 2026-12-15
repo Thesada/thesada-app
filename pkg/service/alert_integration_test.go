@@ -17,6 +17,7 @@ import (
 )
 
 func TestAlertService(t *testing.T) {
+	t.Parallel()
 	env := servicetest.Start(t)
 	al := env.Services.Alerts
 	dev := env.Services.Devices

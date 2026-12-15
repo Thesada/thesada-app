@@ -20,7 +20,7 @@ func (s *Server) handleAdminObservability(w http.ResponseWriter, r *http.Request
 		http.Error(w, "snapshot failed", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, "admin-observability.html", map[string]interface{}{
+	s.render(w, r, "admin-observability.html", map[string]any{
 		"Stats": stats,
 	})
 }
